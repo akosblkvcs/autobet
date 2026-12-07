@@ -72,6 +72,11 @@ class UserPolicy(BaseModel):
         description="How far above the tipster's price you still bet.",
     )
 
+    @property
+    def overrides(self) -> set[str]:
+        """The limits this user set. The rest use the defaults."""
+        return {name for name, value in self if value is not None}
+
     def over(self, policy: Policy) -> Terms:
         """These terms with the service's defaults filled in where none was set."""
         return Terms(

@@ -17,11 +17,10 @@ from autobet.config import Settings, load_settings
 from autobet.connection import connected
 from autobet.index import Index
 from autobet.logs import configure_logging
-from autobet.models import User
+from autobet.models import JsonValue, User
 from autobet.policy import SECRETS
 from autobet.storage import Store
 from autobet.storage.config import MODELS
-from autobet.storage.rows import JsonValue
 from autobet.telegram import SessionError, build_client, connect_authorized
 
 log = structlog.get_logger(__name__)
@@ -108,7 +107,7 @@ async def cmd_config(
     store = await Store.connect(settings.database_url, settings.encryption_key)
 
     if key is not None and value is not None:
-        await store.config.put(key, value)
+        await store.config.save(key, value)
 
     stored = await store.config.stored()
 
@@ -136,19 +135,19 @@ async def cmd_book(
     store = await Store.connect(settings.database_url, settings.encryption_key)
 
     if key is not None and value is not None:
-        await store.books.put(key, value)
+        await store.bookmakers.save(key, value)
 
     if enable or disable:
-        await store.books.enable(enable)
+        await store.bookmakers.enable(enable)
 
-    stored = await store.books.stored()
+    stored = await store.bookmakers.stored()
 
     for name, field in Tippmixpro.model_fields.items():
         source = "stored" if name in stored else "default"
         shown = str(stored.get(name, ""))
         print(f"{name:<10} {shown:<44} {source:<8} {field.description}")
 
-    print(f"enabled    {await store.books.enabled()}")
+    print(f"enabled    {await store.bookmakers.enabled()}")
 
     await store.close()
 
@@ -156,7 +155,7 @@ async def cmd_book(
 async def _person(store: Store, whom: str) -> User | None:
     """The user a command names, by id or by address, or None with the reason."""
     if whom.isdigit():
-        found = await store.users.by_id(int(whom))
+        found = await store.users.get(int(whom))
 
         if found is None:
             print(f"no user {whom}")
@@ -192,11 +191,11 @@ async def cmd_account(settings: Settings, action: str | None, whom: str | None) 
             return
 
         if action == "add":
-            await store.accounts.put(
+            await store.accounts.save(
                 user.id, TIPPMIXPRO, input("username: "), getpass("password: ")
             )
         else:
-            await store.accounts.forget(user.id, TIPPMIXPRO)
+            await store.accounts.delete(user.id, TIPPMIXPRO)
 
     accounts = await store.accounts.all(TIPPMIXPRO)
 
@@ -204,10 +203,10 @@ async def cmd_account(settings: Settings, action: str | None, whom: str | None) 
         print("no accounts; add one with `account add <email>`")
 
     for account in accounts:
-        owner = await store.users.by_id(account.user_id)
+        owner = await store.users.get(account.user_id)
         print(
             f"{account.user_id:>4}  {(owner.display if owner else '?'):<28} "
-            f"{account.username:<20} {account.status}"
+            f"{account.username}"
         )
 
     await store.close()
@@ -227,7 +226,7 @@ async def cmd_user(
 
             return
 
-        await store.users.set_policy(user.id, key, _own(value))
+        await store.user_settings.save(user.id, key, _own(value))
 
     policy = await store.config.policy()
     people = await store.users.all()
@@ -236,8 +235,8 @@ async def cmd_user(
         print("nobody has signed in yet")
 
     for person in people:
-        held = await store.users.policy(person.user.id)
-        own = await store.users.stored_policy(person.user.id)
+        held = await store.user_settings.get(person.user.id)
+        own = held.overrides
         terms = held.over(policy)
         drop = _shown(terms.max_odds_drop_percent, "max_odds_drop_percent" in own)
         rise = _shown(terms.max_odds_rise_percent, "max_odds_rise_percent" in own)
@@ -272,11 +271,11 @@ async def cmd_channel(
 
     if action is not None and chat_id is not None:
         if action == "enable":
-            await store.archive.watch(chat_id)
+            await store.channels.watch(chat_id)
         else:
-            await store.archive.unwatch(chat_id)
+            await store.channels.unwatch(chat_id)
 
-    channels = await store.archive.channels()
+    channels = await store.channels.all()
 
     if not channels:
         print("no channels; add one with `channel enable <chat_id>`")
@@ -302,7 +301,7 @@ async def cmd_markets(settings: Settings) -> None:
     events = await store.events.all()
     before = markets.load(settings.market_families)
 
-    async with connected(await store.books.config()) as connection:
+    async with connected(await store.bookmakers.config()) as connection:
         harvested = await markets.harvest(connection, events)
 
     vocabulary = markets.merge(before, harvested)

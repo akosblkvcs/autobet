@@ -1,8 +1,7 @@
-"""The admin section."""
-
-# pyright: reportUnusedFunction=false
+"""Admin pages: activity, users, channels, books and settings."""
 
 import secrets
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Form, Query, Request
@@ -10,34 +9,45 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, ValidationError
 
 from autobet.books import Tippmixpro
-from autobet.models import SignedIn
+from autobet.models import JsonValue, SignedIn
 from autobet.policy import SECRETS
-from autobet.storage.rows import JsonValue
 from autobet.web.context import Context, admin_only, bets_page, templates
 
 Field = Annotated[str, Form()]
-Blank = Annotated[str, Form()]
-Page = Annotated[int, Query(ge=1)]
-Result = Annotated[Literal["won", "lost", "void"], Form()]
 Number = Annotated[int, Form()]
+Switch = Annotated[bool, Form()]
+Result = Annotated[Literal["won", "lost", "void"], Form()]
 PageNumber = Annotated[int, Form(ge=1)]
+Page = Annotated[int, Query(ge=1)]
+
+type Tab = Callable[[Request, Context, SignedIn], Awaitable[Response]]
 
 
 def _back(tab: str) -> RedirectResponse:
-    """Back to the sub-tab, so a reload does not repeat the change."""
+    """Redirect to a tab. 303, so a reload doesn't repeat the POST."""
     return RedirectResponse(f"/admin/{tab}", status_code=303)
 
 
-def _reason(refused: Exception) -> str:
-    """Why a value was refused, as the page says it."""
+def _reason(refused: ValueError) -> str:
+    """The message to show for a refused value."""
     if isinstance(refused, ValidationError):
-        return str(refused.errors()[0].get("msg", refused))
+        return refused.errors()[0]["msg"]
 
     return str(refused)
 
 
+async def _show(request: Request, context: Context, tab: Tab) -> Response:
+    """Show a tab to an admin. Anyone else gets what admin_only returns."""
+    guarded = await admin_only(request, context)
+
+    if isinstance(guarded, Response):
+        return guarded
+
+    return await tab(request, context, guarded)
+
+
 async def _actor(request: Request, context: Context, csrf: str) -> SignedIn | Response:
-    """The admin making this change, or the response to send instead."""
+    """The admin posting this form, or the response to return instead."""
     guarded = await admin_only(request, context)
 
     if isinstance(guarded, Response):
@@ -50,96 +60,93 @@ async def _actor(request: Request, context: Context, csrf: str) -> SignedIn | Re
 
 
 def _fields(held: BaseModel) -> list[dict[str, JsonValue]]:
-    """One row per value: what it is, what it holds, and whether to hide it."""
-    return [
-        {
-            "name": name,
-            "value": "" if name in SECRETS else str(getattr(held, name)),
-            "secret": name in SECRETS,
-            "set": bool(getattr(held, name)),
-            "switch": isinstance(getattr(held, name), bool),
-            "description": field.description or "",
-        }
-        for name, field in type(held).model_fields.items()
-    ]
+    """One form row per field of the model. A secret's value is never shown."""
+    rows: list[dict[str, JsonValue]] = []
+
+    for name, field in type(held).model_fields.items():
+        value = getattr(held, name)
+        rows.append(
+            {
+                "name": name,
+                "value": "" if name in SECRETS else str(value),
+                "secret": name in SECRETS,
+                "set": bool(value),
+                "switch": isinstance(value, bool),
+                "description": field.description or "",
+            }
+        )
+
+    return rows
+
+
+def _render(
+    request: Request, name: str, session: SignedIn, error: str, **values: object
+) -> Response:
+    """Render a tab. With an error, the status is 400."""
+    return templates.TemplateResponse(
+        request,
+        name,
+        {**values, "error": error, "session": session},
+        status_code=400 if error else 200,
+    )
 
 
 async def _settings(
     request: Request, context: Context, session: SignedIn, error: str = ""
 ) -> Response:
-    """The limits and the keys, with a reason when a change was refused."""
-    store = context.store
+    """The settings tab: the limits and the keys."""
+    config = context.store.config
 
-    return templates.TemplateResponse(
+    return _render(
         request,
         "admin_settings.html",
-        {
-            "limits": _fields(await store.config.policy()),
-            "keys": _fields(await store.config.integrations()),
-            "error": error,
-            "session": session,
-        },
-        status_code=400 if error else 200,
+        session,
+        error,
+        limits=_fields(await config.policy()),
+        keys=_fields(await config.integrations()),
     )
 
 
-async def _book(
+async def _books(
     request: Request, context: Context, session: SignedIn, error: str = ""
 ) -> Response:
-    """The book's endpoints, and whether it is armed."""
-    store = context.store
+    """The books tab: the bookmaker's settings, and whether it is enabled."""
+    bookmakers = context.store.bookmakers
 
-    return templates.TemplateResponse(
+    return _render(
         request,
         "admin_book.html",
-        {
-            "book": _fields(Tippmixpro.model_validate(await store.books.stored())),
-            "book_enabled": await store.books.enabled(),
-            "error": error,
-            "session": session,
-        },
-        status_code=400 if error else 200,
+        session,
+        error,
+        book=_fields(Tippmixpro.model_validate(await bookmakers.stored())),
+        book_enabled=await bookmakers.enabled(),
     )
 
 
 async def _users(
     request: Request, context: Context, session: SignedIn, error: str = ""
 ) -> Response:
-    """Everyone who has signed in, and whether they still may."""
-    return templates.TemplateResponse(
-        request,
-        "admin_users.html",
-        {
-            "people": await context.store.users.all(),
-            "error": error,
-            "session": session,
-        },
-        status_code=400 if error else 200,
-    )
+    """The users tab."""
+    people = await context.store.users.all()
+
+    return _render(request, "admin_users.html", session, error, people=people)
 
 
 async def _channels(
     request: Request, context: Context, session: SignedIn, error: str = ""
 ) -> Response:
-    """The watched chats, enabled or not."""
-    return templates.TemplateResponse(
-        request,
-        "admin_channels.html",
-        {
-            "channels": await context.store.archive.channels(),
-            "error": error,
-            "session": session,
-        },
-        status_code=400 if error else 200,
-    )
+    """The channels tab."""
+    channels = await context.store.channels.all()
+
+    return _render(request, "admin_channels.html", session, error, channels=channels)
 
 
 def _activity_routes(api: APIRouter, context: Context) -> None:
-    """Everyone's tips, and the two things an admin does to one."""
+    """The activity tab: every user's tips, and settling or deleting one."""
     store = context.store
 
     @api.get("/activity", response_class=HTMLResponse)
-    async def everyones(request: Request, page: Page = 1) -> Response:
+    async def activity_tab(request: Request, page: Page = 1) -> Response:
         guarded = await admin_only(request, context)
 
         if isinstance(guarded, Response):
@@ -175,88 +182,63 @@ def _activity_routes(api: APIRouter, context: Context) -> None:
         if isinstance(who, Response):
             return who
 
-        await store.bets.delete_refused(tip_id)
+        await store.messages.delete_refused(tip_id)
 
         return RedirectResponse(f"/admin/activity?page={page}", status_code=303)
 
 
 def router(context: Context) -> APIRouter:
-    """Build the /admin routes."""
+    """The /admin routes."""
     api = APIRouter(prefix="/admin")
     store = context.store
 
     @api.get("")
-    async def page(request: Request) -> Response:
+    async def index(request: Request) -> Response:
         guarded = await admin_only(request, context)
 
         return guarded if isinstance(guarded, Response) else _back("activity")
 
     @api.get("/settings", response_class=HTMLResponse)
-    async def settings(request: Request) -> Response:
-        guarded = await admin_only(request, context)
-
-        return (
-            guarded
-            if isinstance(guarded, Response)
-            else await _settings(request, context, guarded)
-        )
+    async def settings_tab(request: Request) -> Response:
+        return await _show(request, context, _settings)
 
     @api.get("/books", response_class=HTMLResponse)
-    async def book_page(request: Request) -> Response:
-        guarded = await admin_only(request, context)
-
-        return (
-            guarded
-            if isinstance(guarded, Response)
-            else await _book(request, context, guarded)
-        )
+    async def books_tab(request: Request) -> Response:
+        return await _show(request, context, _books)
 
     @api.get("/users", response_class=HTMLResponse)
-    async def users_page(request: Request) -> Response:
-        guarded = await admin_only(request, context)
-
-        return (
-            guarded
-            if isinstance(guarded, Response)
-            else await _users(request, context, guarded)
-        )
+    async def users_tab(request: Request) -> Response:
+        return await _show(request, context, _users)
 
     @api.get("/channels", response_class=HTMLResponse)
-    async def channels_page(request: Request) -> Response:
-        guarded = await admin_only(request, context)
-
-        return (
-            guarded
-            if isinstance(guarded, Response)
-            else await _channels(request, context, guarded)
-        )
+    async def channels_tab(request: Request) -> Response:
+        return await _show(request, context, _channels)
 
     _activity_routes(api, context)
 
     @api.post("/setting")
-    async def setting(
-        request: Request, csrf: Field, key: Field, value: Blank = ""
+    async def save_setting(
+        request: Request, csrf: Field, key: Field, value: Field = ""
     ) -> Response:
         who = await _actor(request, context, csrf)
 
         if isinstance(who, Response):
             return who
 
-        # A blank field leaves the stored value alone, which is how a secret
-        # stays editable on a page that never prints it.
+        # Blank means unchanged: a secret's field is always empty on the page.
         if not value:
             return _back("settings")
 
         try:
-            await store.config.put(key, value, who.user.id)
-        except (ValidationError, ValueError) as refused:
+            await store.config.save(key, value, who.user.id)
+        except ValueError as refused:
             return await _settings(request, context, who, _reason(refused))
 
         return _back("settings")
 
     @api.post("/books")
-    async def book(
-        request: Request, csrf: Field, key: Field, value: Blank = ""
+    async def save_book(
+        request: Request, csrf: Field, key: Field, value: Field = ""
     ) -> Response:
         who = await _actor(request, context, csrf)
 
@@ -264,54 +246,54 @@ def router(context: Context) -> APIRouter:
             return who
 
         try:
-            await store.books.put(key, value)
-        except (ValidationError, ValueError) as refused:
-            return await _book(request, context, who, _reason(refused))
+            await store.bookmakers.save(key, value)
+        except ValueError as refused:
+            return await _books(request, context, who, _reason(refused))
 
         return _back("books")
 
     @api.post("/books/enable")
-    async def book_enable(request: Request, csrf: Field) -> Response:
+    async def enable_book(request: Request, csrf: Field) -> Response:
         who = await _actor(request, context, csrf)
 
         if isinstance(who, Response):
             return who
 
-        await store.books.enable(True)
+        await store.bookmakers.enable(True)
 
         return _back("books")
 
     @api.post("/channel")
-    async def channel(
-        request: Request, csrf: Field, chat_id: Field, enabled: Field
+    async def set_channel(
+        request: Request, csrf: Field, chat_id: Number, enabled: Switch
     ) -> Response:
         who = await _actor(request, context, csrf)
 
         if isinstance(who, Response):
             return who
 
-        if enabled == "true":
-            await store.archive.watch(int(chat_id))
+        if enabled:
+            await store.channels.watch(chat_id)
         else:
-            await store.archive.unwatch(int(chat_id))
+            await store.channels.unwatch(chat_id)
 
         return _back("channels")
 
     @api.post("/user")
-    async def user(
-        request: Request, csrf: Field, user_id: Field, active: Field
+    async def set_user(
+        request: Request, csrf: Field, user_id: Number, active: Switch
     ) -> Response:
         who = await _actor(request, context, csrf)
 
         if isinstance(who, Response):
             return who
 
-        if int(user_id) == who.user.id:
+        if user_id == who.user.id:
             return await _users(
                 request, context, who, "disabling yourself would lock you out"
             )
 
-        await store.users.set_status(int(user_id), active == "true")
+        await store.set_user_status(user_id, active)
 
         return _back("users")
 

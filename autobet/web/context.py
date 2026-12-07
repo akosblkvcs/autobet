@@ -58,7 +58,7 @@ async def bets_page(
     store: Store, page: int, user_id: int | None = None
 ) -> dict[str, Any]:
     """One page of tips that reached a verdict, and whether an older page follows."""
-    rows = await store.bets.recent(_PAGE + 1, user_id, offset=(page - 1) * _PAGE)
+    rows = await store.recent_tips(_PAGE + 1, user_id, offset=(page - 1) * _PAGE)
 
     return {"rows": rows[:_PAGE], "page": page, "more": len(rows) > _PAGE}
 
@@ -80,10 +80,9 @@ async def _signed_in(request: Request, context: Context) -> SignedIn | Response 
     if session is not None:
         return session
 
-    users = context.store.users
-    admin = await users.development_admin()
+    admin = await context.store.users.development_admin()
     answer = RedirectResponse(request.url.path, status_code=303)
-    keep_session(answer, await users.open_session(admin), context.settings)
+    keep_session(answer, await context.store.sessions.open(admin), context.settings)
 
     log.info("development_sign_in", email=admin.email)
 
@@ -131,9 +130,9 @@ class Context:
     async def limits(self, user_id: int) -> dict[str, Any]:
         """What this person's bets are judged by: their own terms over the service's."""
         policy = await self.store.config.policy()
-        users = self.store.users
-        terms = (await users.policy(user_id)).over(policy)
-        own = await users.stored_policy(user_id)
+        held = await self.store.user_settings.get(user_id)
+        terms = held.over(policy)
+        own = held.overrides
 
         def theirs(name: str, shown: str) -> str:
             """Say whose number this is, so an inherited one is not read as set."""

@@ -1,9 +1,15 @@
 {% extends "base.html" %}
 
 {% block body %}
+
 <h1>No access</h1>
 
-<p>{% if session is defined and session %}You are signed in as
-{{ session.user.display }}, but {{ reason }}.
-{% else %}{{ reason|capitalize }}.{% endif %}</p>
+<p>
+    {%- if session -%}
+        You are signed in as {{ session.user.display }}, but {{ reason }}.
+    {%- else -%}
+        {{ reason|capitalize }}.
+    {%- endif -%}
+</p>
+
 {% endblock %}
