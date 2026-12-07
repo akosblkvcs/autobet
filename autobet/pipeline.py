@@ -52,7 +52,7 @@ async def run_pipeline(
         parse: Reads a message and stakes it, returning None if it is not a tip.
     """
     async for message in messages:
-        is_new = await store.archive.add(message)
+        is_new = await store.add_message(message)
         state.last_message_at = message.received_at
         state.processed += 1
 
@@ -89,7 +89,7 @@ async def run_pipeline(
 
             placement = await bookmaker.place(tip, policy)
 
-            await store.bets.record(tip, placement)
+            await store.record(tip, placement)
             recorded = True
 
             for result in placement.results:
@@ -102,21 +102,20 @@ async def run_pipeline(
                     reference=result.reference,
                     refusal=None if result.refusal is None else result.refusal.code,
                     detail=None if result.refusal is None else result.refusal.detail,
-                    error=result.error or None,
+                    error=result.error,
                     latency_ms=result.total_latency_ms,
                 )
         except Exception as error:
             log.exception("tip_failed", external_id=message.external_id)
 
             if tip is not None and not recorded:
-                await store.bets.record(
+                await store.record(
                     tip,
                     Placement(
                         resolutions=(),
                         results=(
                             BetResult(
                                 tip=tip,
-                                reference="",
                                 placed_at=utcnow(),
                                 error=type(error).__name__,
                             ),
