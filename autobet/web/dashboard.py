@@ -19,7 +19,7 @@ def router(context: Context) -> APIRouter:
         if isinstance(session, Response):
             return session
 
-        reports = context.store.reports
+        bets = context.store.bets
 
         return templates.TemplateResponse(
             request,
@@ -28,9 +28,9 @@ def router(context: Context) -> APIRouter:
                 "service": context.service(),
                 "index": await context.index(),
                 "limits": await context.limits(session.user.id),
-                "totals": await reports.totals(session.user.id),
+                "totals": await bets.totals(session.user.id),
                 "schedule": await context.schedule(session.user.id),
-                "latency": await reports.latency(),
+                "latency": await bets.latency(),
                 "session": session,
             },
         )

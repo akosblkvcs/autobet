@@ -39,10 +39,7 @@ def _stopping() -> asyncio.Event:
 
 async def run_service(settings: Settings) -> None:
     """Run the Telegram client, the bet placer and the control plane."""
-    development = settings.environment == "development"
-    store = await Store.connect(
-        settings.database_url, settings.encryption_key, create_missing=development
-    )
+    store = await Store.connect(settings.database_url, settings.encryption_key)
     integrations = await store.config.integrations()
     missing = [
         name for name in Integrations.model_fields if not getattr(integrations, name)
@@ -76,7 +73,7 @@ async def run_service(settings: Settings) -> None:
         await telegram.start()
 
         for chat_id, title in telegram.watched.items():
-            await store.archive.register_channel(chat_id, title)
+            await store.channels.save(chat_id, title)
 
         log.info("service_configured", channels=telegram.channels)
 

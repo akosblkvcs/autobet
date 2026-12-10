@@ -1,98 +1,58 @@
-"""Each person's account at a book, with the password sealed."""
-
-from __future__ import annotations
-
-from dataclasses import dataclass
-
-from asyncpg import Pool
+"""Users' bookmaker logins, with the password encrypted."""
 
 from autobet import crypto
+from autobet.models import Account
+from autobet.storage.table import Database, Table
+
+_SAVE = """
+    INSERT INTO accounts (user_id, bookmaker_id, username, secret)
+    VALUES ($1, (SELECT id FROM bookmakers WHERE slug = $2), $3, $4)
+    ON CONFLICT (user_id, bookmaker_id)
+    DO UPDATE SET username = EXCLUDED.username, secret = EXCLUDED.secret
+"""
+_DELETE = """
+    DELETE FROM accounts
+    WHERE user_id = $1
+      AND bookmaker_id = (SELECT id FROM bookmakers WHERE slug = $2)
+"""
+_ALL = """
+    SELECT a.id, a.user_id, a.username
+    FROM accounts a
+    JOIN bookmakers b ON b.id = a.bookmaker_id
+    WHERE b.slug = $1
+    ORDER BY a.created_at
+"""
+_CREDENTIALS = "SELECT username, secret FROM accounts WHERE id = $1"
 
 
-@dataclass(frozen=True, slots=True)
-class Account:
-    """One person's account at one book, as everything but placement sees it."""
+class Accounts(Table):
+    """Bookmaker logins that bets are placed with."""
 
-    id: int
-    user_id: int
-    username: str
-    status: str
-
-
-class Accounts:
-    """The accounts a tip is staked through, and the credentials they hold."""
-
-    def __init__(self, pool: Pool, key: str) -> None:
-        """Share the store's pool, and hold the key that seals a password."""
-        self._pool = pool
+    def __init__(self, db: Database, key: str) -> None:
+        """Also keep the key that encrypts passwords."""
+        super().__init__(db)
         self._key = key
 
-    async def put(self, user_id: int, slug: str, username: str, password: str) -> None:
-        """Store or replace someone's credentials for one book."""
-        await self._pool.execute(
-            """
-            INSERT INTO bookmaker_accounts (user_id, bookmaker_id, username, secret)
-            VALUES ($1, (SELECT id FROM bookmakers WHERE slug = $2), $3, $4)
-            ON CONFLICT (user_id, bookmaker_id)
-            DO UPDATE SET username = excluded.username,
-                          secret = excluded.secret,
-                          status = 'active'
-            """,
-            user_id,
-            slug,
-            username,
-            crypto.seal(password, self._key),
-        )
+    async def save(self, user_id: int, slug: str, username: str, password: str) -> None:
+        """Save a user's login, replacing the old one."""
+        secret = crypto.seal(password, self._key)
+        await self._db.execute(_SAVE, user_id, slug, username, secret)
 
-    async def forget(self, user_id: int, slug: str) -> None:
-        """Remove someone's account at one book, credentials and all."""
-        await self._pool.execute(
-            """
-            DELETE FROM bookmaker_accounts
-            WHERE user_id = $1
-              AND bookmaker_id = (SELECT id FROM bookmakers WHERE slug = $2)
-            """,
-            user_id,
-            slug,
-        )
+    async def delete(self, user_id: int, slug: str) -> None:
+        """Delete a user's login."""
+        await self._db.execute(_DELETE, user_id, slug)
 
-    async def of(self, user_id: int, slug: str) -> Account | None:
-        """This person's account at one book, or None when they hold none."""
+    async def get(self, user_id: int, slug: str) -> Account | None:
+        """A user's account, or None."""
         return next((one for one in await self.all(slug) if one.user_id == user_id), None)
 
-    async def active(self, slug: str) -> list[Account]:
-        """The accounts a tip can be staked through, oldest first."""
-        return [one for one in await self.all(slug) if one.status == "active"]
-
     async def all(self, slug: str) -> list[Account]:
-        """Every account at one book, whatever its status, oldest first."""
-        rows = await self._pool.fetch(
-            """
-            SELECT a.id, a.user_id, a.username, a.status
-            FROM bookmaker_accounts a
-            JOIN bookmakers b ON b.id = a.bookmaker_id
-            WHERE b.slug = $1
-            ORDER BY a.created_at
-            """,
-            slug,
-        )
-
-        return [
-            Account(
-                id=row["id"],
-                user_id=row["user_id"],
-                username=row["username"],
-                status=row["status"],
-            )
-            for row in rows
-        ]
+        """Every account at a bookmaker, oldest first."""
+        return [Account(**row) for row in await self._db.fetch(_ALL, slug)]
 
     async def credentials(self, account_id: int) -> tuple[str, str]:
-        """The username and password to mint a session with."""
-        row = await self._pool.fetchrow(
-            "SELECT username, secret FROM bookmaker_accounts WHERE id = $1",
-            account_id,
-        )
+        """The username and the decrypted password."""
+        row = await self._db.fetchrow(_CREDENTIALS, account_id)
 
         if row is None:
             raise ValueError(f"no bookmaker account {account_id}")

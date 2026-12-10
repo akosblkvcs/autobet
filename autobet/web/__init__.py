@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
 from autobet.config import Settings
@@ -11,7 +12,12 @@ from autobet.storage import Store
 from autobet.telegram import Telegram
 from autobet.web import admin, dashboard, events, health, signin, user
 from autobet.web.auth import Provider
-from autobet.web.context import Context
+from autobet.web.context import Context, templates
+
+
+async def _not_found(request: Request, error: Exception) -> Response:
+    """The page for an unknown address."""
+    return templates.TemplateResponse(request, "not_found.html", status_code=404)
 
 
 def build_app(
@@ -35,6 +41,7 @@ def build_app(
         StaticFiles(directory=Path(__file__).parent / "static"),
         name="static",
     )
+    app.add_exception_handler(404, _not_found)
     app.include_router(health.router(context))
     app.include_router(signin.router(context))
     app.include_router(dashboard.router(context))

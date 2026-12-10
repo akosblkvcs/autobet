@@ -1,84 +1,151 @@
-"""Postgres storage: one pool, and a repository per aggregate."""
+"""Postgres storage: one class per table, plus writes that touch several tables."""
 
-from __future__ import annotations
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager
 
-import re
-from urllib.parse import urlsplit, urlunsplit
-
-import asyncpg
-import structlog
 from asyncpg import Pool, create_pool
 
+from autobet.matching import IndexedEvent, IndexedTournament
+from autobet.models import IncomingMessage, MessageWithTip, Placement, Tip
 from autobet.storage.accounts import Accounts
-from autobet.storage.archive import Archive
 from autobet.storage.bets import Bets
-from autobet.storage.books import Books
+from autobet.storage.bookmakers import Bookmakers
+from autobet.storage.channels import Channels
 from autobet.storage.config import Config
 from autobet.storage.events import Events
+from autobet.storage.messages import Messages
 from autobet.storage.migrate import apply_migrations
-from autobet.storage.reports import Reports
+from autobet.storage.selections import Selections
+from autobet.storage.sessions import Sessions
+from autobet.storage.table import Database
+from autobet.storage.tip_legs import TipLegs
+from autobet.storage.tips import Tips
+from autobet.storage.tournaments import Tournaments
+from autobet.storage.user_settings import UserSettings
 from autobet.storage.users import Users
 
-log = structlog.get_logger(__name__)
 
-_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+class Tables:
+    """One object per table, all on the same database."""
+
+    def __init__(self, db: Database, key: str) -> None:
+        """Run every table on this pool or connection."""
+        self.accounts = Accounts(db, key)
+        self.bets = Bets(db)
+        self.bookmakers = Bookmakers(db)
+        self.channels = Channels(db)
+        self.config = Config(db)
+        self.events = Events(db)
+        self.messages = Messages(db)
+        self.selections = Selections(db)
+        self.sessions = Sessions(db)
+        self.tip_legs = TipLegs(db)
+        self.tips = Tips(db)
+        self.tournaments = Tournaments(db)
+        self.user_settings = UserSettings(db)
+        self.users = Users(db)
 
 
-async def _create(dsn: str) -> None:
-    """Create the database the DSN names, from the server's own `postgres` one."""
-    parts = urlsplit(dsn)
-    name = parts.path.lstrip("/")
-
-    if not _NAME.match(name):
-        raise ValueError(f"refusing to create a database named {name!r}")
-
-    conn = await asyncpg.connect(urlunsplit(parts._replace(path="/postgres")))
-    try:
-        await conn.execute(f'CREATE DATABASE "{name}"')
-    finally:
-        await conn.close()
-
-    log.info("database_created", name=name)
-
-
-class Store:
-    """The pool every repository shares, and the repositories themselves."""
+class Store(Tables):
+    """The tables, plus writes that change several tables at once."""
 
     def __init__(self, pool: Pool, key: str) -> None:
-        """Wrap an open pool; use :meth:`connect` rather than calling this."""
+        """Use connect() instead."""
+        super().__init__(pool, key)
         self._pool = pool
-        self.accounts = Accounts(pool, key)
-        self.archive = Archive(pool)
-        self.bets = Bets(pool)
-        self.books = Books(pool)
-        self.config = Config(pool)
-        self.events = Events(pool)
-        self.reports = Reports(pool)
-        self.users = Users(pool)
+        self._key = key
 
     @classmethod
-    async def connect(cls, dsn: str, key: str, *, create_missing: bool = False) -> Store:
-        """Open the pool and bring the schema up to date."""
-        try:
-            pool = await cls._opened(dsn)
-        except asyncpg.InvalidCatalogNameError:
-            if not create_missing:
-                raise
-
-            await _create(dsn)
-            pool = await cls._opened(dsn)
-
+    async def connect(cls, dsn: str, key: str) -> Store:
+        """Connect, and apply any new migrations."""
+        pool = await create_pool(dsn, min_size=1, max_size=5)
         await apply_migrations(pool)
 
         return cls(pool, key)
 
-    @staticmethod
-    async def _opened(dsn: str) -> Pool:
-        """The pool every repository shares."""
-        return await create_pool(
-            dsn, min_size=1, max_size=5, max_inactive_connection_lifetime=300
-        )
-
     async def close(self) -> None:
-        """Close the pool, and with it every repository."""
+        """Close every database connection."""
         await self._pool.close()
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncGenerator[Tables]:
+        """Writes made inside all happen, or none do."""
+        async with self._pool.acquire() as conn, conn.transaction():
+            yield Tables(conn, self._key)
+
+    async def add_message(self, message: IncomingMessage) -> bool:
+        """Save a message and its chat. False if the message is already saved."""
+        async with self.transaction() as tx:
+            channel_id = await tx.channels.add(message.chat_id, message.channel)
+
+            return await tx.messages.add(channel_id, message)
+
+    async def record(self, tip: Tip, placement: Placement) -> None:
+        """Save a tip with its legs, selections and bets, all at once."""
+        resolutions = placement.resolutions or (None,) * len(tip.legs)
+
+        async with self.transaction() as tx:
+            tip_id = await tx.tips.save(tip)
+
+            for position, (leg, resolution) in enumerate(
+                zip(tip.legs, resolutions, strict=True)
+            ):
+                leg_id = await tx.tip_legs.save(tip_id, position, leg)
+
+                if resolution is None:
+                    await tx.selections.delete(leg_id)
+                else:
+                    await tx.selections.save(leg_id, resolution)
+
+            for result in placement.results:
+                await tx.bets.save(tip_id, result)
+
+    async def replace_index(
+        self, events: Sequence[IndexedEvent], walked: Sequence[IndexedTournament]
+    ) -> None:
+        """Replace the whole index."""
+        async with self.transaction() as tx:
+            await tx.tournaments.delete_all()
+            await tx.tournaments.save(walked)
+            await tx.events.save(events)
+
+    async def update_index(
+        self, events: Sequence[IndexedEvent], walked: Sequence[IndexedTournament]
+    ) -> None:
+        """Replace only these tournaments and their events."""
+        async with self.transaction() as tx:
+            await tx.tournaments.delete([one.id for one in walked])
+            await tx.tournaments.save(walked)
+            await tx.events.save(events)
+
+    async def set_user_status(self, user_id: int, active: bool) -> None:
+        """Enable or disable a user. Disabling also ends their sessions."""
+        async with self.transaction() as tx:
+            await tx.users.set_status(user_id, active)
+
+            if not active:
+                await tx.sessions.revoke(user_id)
+
+    async def recent_tips(
+        self, limit: int, user_id: int | None, offset: int
+    ) -> list[MessageWithTip]:
+        """Latest tips that have bets, newest first. Only one user's, if given."""
+        tips = await self.tips.recent(limit, user_id, offset)
+        tip_ids = [tip_id for tip_id, _ in tips]
+        legs_of = await self.tip_legs.of_tips(tip_ids)
+        verdicts_of = await self.bets.of_tips(tip_ids, user_id)
+        found: list[MessageWithTip] = []
+
+        for tip_id, message in tips:
+            legs = legs_of.get(tip_id, [])
+            found.append(
+                MessageWithTip(
+                    tip_id=tip_id,
+                    message=message,
+                    legs=tuple(leg for leg, _ in legs),
+                    resolutions=tuple(resolution for _, resolution in legs),
+                    verdicts=tuple(verdicts_of.get(tip_id, [])),
+                )
+            )
+
+        return found

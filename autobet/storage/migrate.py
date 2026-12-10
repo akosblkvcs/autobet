@@ -1,4 +1,4 @@
-"""Schema migrations: numbered ``.sql`` files, applied once each, in order."""
+"""Schema migrations: numbered .sql files, each applied once, in order."""
 
 from pathlib import Path
 
@@ -11,7 +11,7 @@ MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 
 
 async def apply_migrations(pool: Pool) -> None:
-    """Apply every migration file that has not been applied yet."""
+    """Apply the migrations that have not run yet."""
     await pool.execute(
         "CREATE TABLE IF NOT EXISTS applied_migrations (name text PRIMARY KEY)"
     )

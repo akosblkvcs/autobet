@@ -10,9 +10,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, ValidationError
 
 from autobet.books import Tippmixpro
-from autobet.models import SignedIn
+from autobet.models import JsonValue, SignedIn
 from autobet.policy import SECRETS
-from autobet.storage.rows import JsonValue
 from autobet.web.context import Context, admin_only, bets_page, templates
 
 Field = Annotated[str, Form()]
@@ -93,8 +92,8 @@ async def _book(
         request,
         "admin_book.html",
         {
-            "book": _fields(Tippmixpro.model_validate(await store.books.stored())),
-            "book_enabled": await store.books.enabled(),
+            "book": _fields(Tippmixpro.model_validate(await store.bookmakers.stored())),
+            "book_enabled": await store.bookmakers.enabled(),
             "error": error,
             "session": session,
         },
@@ -126,7 +125,7 @@ async def _channels(
         request,
         "admin_channels.html",
         {
-            "channels": await context.store.archive.channels(),
+            "channels": await context.store.channels.all(),
             "error": error,
             "session": session,
         },
@@ -175,7 +174,7 @@ def _activity_routes(api: APIRouter, context: Context) -> None:
         if isinstance(who, Response):
             return who
 
-        await store.bets.delete_refused(tip_id)
+        await store.messages.delete_refused(tip_id)
 
         return RedirectResponse(f"/admin/activity?page={page}", status_code=303)
 
@@ -248,7 +247,7 @@ def router(context: Context) -> APIRouter:
             return _back("settings")
 
         try:
-            await store.config.put(key, value, who.user.id)
+            await store.config.save(key, value, who.user.id)
         except (ValidationError, ValueError) as refused:
             return await _settings(request, context, who, _reason(refused))
 
@@ -264,7 +263,7 @@ def router(context: Context) -> APIRouter:
             return who
 
         try:
-            await store.books.put(key, value)
+            await store.bookmakers.save(key, value)
         except (ValidationError, ValueError) as refused:
             return await _book(request, context, who, _reason(refused))
 
@@ -277,7 +276,7 @@ def router(context: Context) -> APIRouter:
         if isinstance(who, Response):
             return who
 
-        await store.books.enable(True)
+        await store.bookmakers.enable(True)
 
         return _back("books")
 
@@ -291,9 +290,9 @@ def router(context: Context) -> APIRouter:
             return who
 
         if enabled == "true":
-            await store.archive.watch(int(chat_id))
+            await store.channels.watch(int(chat_id))
         else:
-            await store.archive.unwatch(int(chat_id))
+            await store.channels.unwatch(int(chat_id))
 
         return _back("channels")
 
@@ -311,7 +310,7 @@ def router(context: Context) -> APIRouter:
                 request, context, who, "disabling yourself would lock you out"
             )
 
-        await store.users.set_status(int(user_id), active == "true")
+        await store.set_user_status(int(user_id), active == "true")
 
         return _back("users")
 

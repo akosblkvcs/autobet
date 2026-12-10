@@ -49,7 +49,7 @@ async def _settings(
 ) -> Response:
     """Their terms as they stand, with a reason when a change was refused."""
     store = context.store
-    held = await store.users.policy(session.user.id)
+    held = await store.user_settings.get(session.user.id)
     policy = await store.config.policy()
 
     return templates.TemplateResponse(
@@ -58,7 +58,7 @@ async def _settings(
         {
             "held": held,
             "defaults": policy,
-            "own": await store.users.stored_policy(session.user.id),
+            "own": held.overrides,
             "error": error,
             "session": session,
         },
@@ -74,7 +74,7 @@ async def _account(
         request,
         "account.html",
         {
-            "account": await context.store.accounts.of(session.user.id, TIPPMIXPRO),
+            "account": await context.store.accounts.get(session.user.id, TIPPMIXPRO),
             "error": error,
             "session": session,
         },
@@ -120,7 +120,7 @@ def router(context: Context) -> APIRouter:
             return who
 
         try:
-            await store.users.set_policy(who.user.id, key, value or None)
+            await store.user_settings.save(who.user.id, key, value or None)
         except (ValidationError, ValueError) as refused:
             return await _settings(request, context, who, _reason(refused))
 
@@ -150,7 +150,7 @@ def router(context: Context) -> APIRouter:
                 request, context, who, "both the username and the password"
             )
 
-        await store.accounts.put(who.user.id, TIPPMIXPRO, username, password)
+        await store.accounts.save(who.user.id, TIPPMIXPRO, username, password)
 
         return _back("/account")
 
@@ -161,7 +161,7 @@ def router(context: Context) -> APIRouter:
         if isinstance(who, Response):
             return who
 
-        await store.accounts.forget(who.user.id, TIPPMIXPRO)
+        await store.accounts.delete(who.user.id, TIPPMIXPRO)
 
         return _back("/account")
 

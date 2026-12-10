@@ -56,7 +56,7 @@ class Index:
 
     async def rebuild(self) -> int:
         """Walk every tournament of every sport and replace the stored index."""
-        async with connected(await self._store.books.config()) as connection:
+        async with connected(await self._store.bookmakers.config()) as connection:
             sports = _sport_ids(await connection.dump(_DISCIPLINES_TOPIC))
             events: list[IndexedEvent] = []
             walked: list[IndexedTournament] = []
@@ -78,7 +78,7 @@ class Index:
                         IndexedTournament(tournament_id, sport, _upcoming(tournament))
                     )
 
-        await self._store.events.replace(events, walked)
+        await self._store.replace_index(events, walked)
 
         log.info("index_built", events=len(events), sports=len(sports), declared=declared)
 
@@ -213,7 +213,7 @@ class Index:
         if not wanted:
             return None
 
-        held = await self._store.events.upcoming()
+        held = await self._store.tournaments.upcoming()
         grown = [
             record
             for one in wanted
@@ -243,7 +243,7 @@ class Index:
                 )
             )
 
-        await self._store.events.update(fresh, rewalked)
+        await self._store.update_index(fresh, rewalked)
         replaced = {tournament.id for tournament in rewalked}
 
         log.info("sport_rewalked", sport=sport, tournaments=len(grown), events=len(fresh))
@@ -252,7 +252,7 @@ class Index:
 
     async def _ids_for(self, connection: Connection, sport: str) -> list[str]:
         """The feed ids a sport is listed under, as cheaply as they can be had."""
-        walked = await self._store.events.sports_of(sport)
+        walked = await self._store.tournaments.sport_ids(sport)
 
         if walked:
             return walked
