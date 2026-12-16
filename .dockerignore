@@ -12,3 +12,6 @@ build
 *.pyo
 *.pyd
 .env
+*.md
+Dockerfile
+.dockerignore

@@ -1,12 +1,4 @@
-"""The two routes a sign-in needs: out to the provider, and back.
-
-There is no sign-out. The provider keeps its own session and this client asks
-for no consent, so signing out here would be undone by the next page load.
-Ending a session for real is either done at the provider, or by an admin
-disabling the account.
-"""
-
-# pyright: reportUnusedFunction=false
+"""Sign-in routes: out to the provider at /auth/login, back at /auth/callback."""
 
 import secrets
 
@@ -14,25 +6,23 @@ import structlog
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
 
-from autobet.web.auth import SignInError, flow, keep_session, start_flow
+from autobet.web.auth import Flow, SignInError, keep_session, load_flow, save_flow
 from autobet.web.context import Context, templates
 
 log = structlog.get_logger(__name__)
 
 
 def router(context: Context) -> APIRouter:
-    """Build the /auth routes."""
+    """The /auth routes."""
     api = APIRouter(prefix="/auth")
 
     @api.get("/login")
     async def login(request: Request) -> Response:
-        response = RedirectResponse("/", status_code=303)
-        state, nonce, challenge = start_flow(response, context.settings)
+        """Redirect to the provider's login page."""
+        flow = Flow.new()
 
         try:
-            response.headers["location"] = await context.provider.authorize_url(
-                state, nonce, challenge
-            )
+            url = await context.provider.authorize_url(flow)
         except SignInError as error:
             log.error("sign_in_unavailable", detail=str(error))
 
@@ -40,19 +30,21 @@ def router(context: Context) -> APIRouter:
                 request, "signin_failed.html", {"reason": str(error)}, status_code=503
             )
 
+        response = RedirectResponse(url, status_code=303)
+        save_flow(response, flow, context.settings)
+
         return response
 
     @api.get("/callback")
     async def callback(request: Request, code: str = "", state: str = "") -> Response:
+        """Check the provider's answer, then start a session."""
         try:
-            started = flow(request)
+            flow = load_flow(request)
 
-            if not code or not secrets.compare_digest(state, started.state):
+            if not code or not secrets.compare_digest(state, flow.state):
                 raise SignInError("the answer did not match the sign-in")
 
-            profile = await context.provider.identify(
-                code, started.verifier, started.nonce
-            )
+            profile = await context.provider.identify(code, flow)
         except SignInError as error:
             log.warning("sign_in_failed", detail=str(error))
 
@@ -65,6 +57,7 @@ def router(context: Context) -> APIRouter:
             profile.sub, profile.email, profile.name, admin
         )
 
+        # A disabled user gets no row back.
         if user is None:
             log.warning("sign_in_refused", subject=profile.sub)
 
@@ -75,7 +68,7 @@ def router(context: Context) -> APIRouter:
                 status_code=403,
             )
 
-        token = await context.store.users.open_session(user)
+        token = await context.store.sessions.open(user)
 
         log.info("signed_in", user=user.email, role=user.role)
 

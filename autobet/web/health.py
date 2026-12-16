@@ -1,6 +1,4 @@
-"""The liveness probe, open because Coolify runs it inside the container."""
-
-# pyright: reportUnusedFunction=false
+"""The liveness probe."""
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse

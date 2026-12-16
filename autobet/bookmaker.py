@@ -11,6 +11,7 @@ from autobet.books import TIPPMIXPRO, Tippmixpro
 from autobet.connection import Connection, connected
 from autobet.index import Index, ReadLeg
 from autobet.models import (
+    Account,
     BetResult,
     LegOffer,
     LegResolution,
@@ -24,7 +25,6 @@ from autobet.models import (
 from autobet.policy import Policy, Terms
 from autobet.session import mint_ce_session
 from autobet.storage import Store
-from autobet.storage.accounts import Account
 
 log = structlog.get_logger(__name__)
 
@@ -48,7 +48,7 @@ class Bookmaker:
 
     async def place(self, tip: Tip, policy: Policy) -> Placement:
         """Resolve the tip once, then stake it on each account's own terms."""
-        book = await self._store.books.config()
+        book = await self._store.bookmakers.config()
 
         async with connected(book) as connection:
             resolutions = await self._index.resolve(connection, tip, self._read)
@@ -59,12 +59,11 @@ class Bookmaker:
 
         shared = BetResult(
             tip=tip,
-            reference="",
             placed_at=utcnow(),
             resolutions=tuple(resolutions),
             refusal=self._mismatched(tip, offers),
         )
-        accounts = await self._store.accounts.active(TIPPMIXPRO)
+        accounts = await self._store.accounts.all(TIPPMIXPRO)
 
         log.info(
             "tip_resolved",
@@ -87,7 +86,9 @@ class Bookmaker:
                 ),
             )
 
-        held = await self._store.users.policies([account.user_id for account in accounts])
+        held = await self._store.user_settings.all(
+            [account.user_id for account in accounts]
+        )
         terms = [held[account.user_id].over(policy) for account in accounts]
         staked = (
             {}

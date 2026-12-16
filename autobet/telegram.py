@@ -97,7 +97,7 @@ class Telegram:
 
         self._named = {
             chat: await self._name_of(chat)
-            for chat in await self._store.archive.enabled_chats()
+            for chat in await self._store.channels.enabled_chats()
         }
 
         log.info("telegram_connected", watching=self.channels)
@@ -131,7 +131,7 @@ class Telegram:
         received_at = utcnow()
         chat_id = int(event.chat_id)
 
-        if not await self._store.archive.is_watched(chat_id):
+        if not await self._store.channels.is_watched(chat_id):
             return
 
         if chat_id not in self._named:

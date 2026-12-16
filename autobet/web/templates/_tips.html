@@ -60,7 +60,7 @@
       {%- endif %}
       {%- if verdict.who and row.verdicts | length > 1 %}{{ verdict.who }} &middot; {% endif %}
       {%- if verdict.state == "paper" %}<span class="tag">paper</span>
-        &middot; {{ verdict.refusal.detail }}
+        {%- if verdict.refusal.detail %} &middot; {{ verdict.refusal.detail }}{% endif %}
         &middot; <span class="code">{{ verdict.refusal.code.replace("_", " ") }}</span>
       {%- elif verdict.refusal %}<span class="tag">refused</span>
         &middot; <span class="code">{{ verdict.refusal.code.replace("_", " ") }}</span>

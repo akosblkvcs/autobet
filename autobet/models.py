@@ -7,6 +7,9 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 
+type JsonValue = str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
+"""A value as JSON holds it: what a setting is stored as."""
+
 
 class RefusalCode(StrEnum):
     """Why a tip was not staked. The reason is a value, never a sentence."""
@@ -57,7 +60,7 @@ class Refusal:
     """A refusal as a code plus the numbers that produced it."""
 
     code: RefusalCode
-    detail: str = ""
+    detail: str | None
 
 
 def combined(legs: Sequence[TipLeg]) -> float | None:
@@ -123,6 +126,15 @@ class SignedIn:
 
     user: User
     csrf: str
+
+
+@dataclass(frozen=True, slots=True)
+class Account:
+    """One person's account at one bookmaker, without the password."""
+
+    id: int
+    user_id: int
+    username: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -217,8 +229,8 @@ class Verdict:
 
     who: str = ""
     refusal: Refusal | None = None
-    error: str = ""
-    reference: str = ""
+    error: str | None = None
+    reference: str | None = None
     state: BetState = BetState.PLACED
     stake: Decimal = Decimal("0")
     settlement: str | None = None
@@ -264,11 +276,11 @@ class BetResult:
     """What a bookmaker did with a tip."""
 
     tip: Tip
-    reference: str
     placed_at: datetime
+    reference: str | None = None
     resolutions: tuple[LegResolution, ...] = ()
     refusal: Refusal | None = None
-    error: str = ""
+    error: str | None = None
     user_id: int | None = None
     """Whose bet this is. None while nobody holds credentials for the book."""
 
@@ -279,6 +291,14 @@ class BetResult:
     def offers(self) -> tuple[LegOffer | None, ...]:
         """Just the offers, for the checks that only care about the price."""
         return tuple(resolution.offer for resolution in self.resolutions)
+
+    @property
+    def odds(self) -> float | None:
+        """This account's price for the whole slip, or None unless every leg has one."""
+        if not self.offers or None in self.offers:
+            return None
+
+        return math.prod(offer.odds for offer in self.offers if offer is not None)
 
     @property
     def accepted(self) -> bool:

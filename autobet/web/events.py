@@ -1,7 +1,5 @@
 """The index as a page: is this fixture on the board, and how fresh is that."""
 
-# pyright: reportUnusedFunction=false
-
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, Response
 
