@@ -1,52 +1,36 @@
-# Base stage
+# Base
 FROM python:3.14-slim AS base
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
+# Build
+FROM base AS build
+COPY --from=uv /uv /bin/
 WORKDIR /app
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    UV_LINK_MODE=copy
-
-COPY --from=ghcr.io/astral-sh/uv:0.10.9 /uv /uvx /bin/
-
-# Builder stage for production
-FROM base AS builder
-
-COPY pyproject.toml uv.lock ./
-
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --compile-bytecode
+    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
+    --mount=type=bind,source=uv.lock,target=uv.lock \
+    uv sync --locked --no-dev
 
-COPY autobet ./autobet
-
-# Production stage
-FROM python:3.14-slim AS production
-
-WORKDIR /app
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH=/app
-
+# Run
+FROM base
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends wget \
+    && apt-get install --yes --no-install-recommends wget \
     && rm -rf /var/lib/apt/lists/*
-
-RUN addgroup --system appgroup \
-    && adduser --system --ingroup appgroup appuser
-
-COPY --from=builder --chown=appuser:appgroup /app/.venv /app/.venv
-COPY --from=builder --chown=appuser:appgroup /app/autobet /app/autobet
-
-RUN mkdir -p /data && chown appuser:appgroup /data
-
+RUN addgroup --system --gid 101 appgroup \
+    && adduser --system --uid 100 --ingroup appgroup appuser \
+    && mkdir /data \
+    && chown appuser:appgroup /data
+WORKDIR /app
+ENV PATH=/app/.venv/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/app \
+    PYTHONUNBUFFERED=1
+COPY --from=build /app/.venv .venv
+COPY autobet autobet
 USER appuser
-
 RUN python -c "import autobet.cli"
-
 EXPOSE 8000
-
-STOPSIGNAL SIGTERM
-
 CMD ["python", "-m", "autobet", "run"]

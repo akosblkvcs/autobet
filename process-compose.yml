@@ -11,7 +11,12 @@ log_configuration:
 processes:
   postgres:
     command: docker compose up postgres
-    ready_log_line: "database system is ready to accept connections"
+    readiness_probe:
+      exec:
+        command: docker compose exec -T postgres pg_isready -h 127.0.0.1 -U postgres
+      initial_delay_seconds: 2
+      period_seconds: 5
+      failure_threshold: 60
     log_location: ./logs/postgres.log
     availability:
       exit_on_end: true
@@ -20,14 +25,12 @@ processes:
       timeout_seconds: 10
 
   app:
-    command: |
-      uv sync --locked &&
-      uv run python -m autobet run
+    command: make run
     ready_log_line: "service_started"
     log_location: ./logs/app.log
     depends_on:
       postgres:
-        condition: process_log_ready
+        condition: process_healthy
     availability:
       exit_on_end: true
     shutdown:
