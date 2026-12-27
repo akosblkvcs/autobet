@@ -1,77 +1,91 @@
-.PHONY: help install fmt lint types test check \
-        dev run migrate psql db-reset db-wipe \
-        login chats channel index markets book \
-        config account user
+.PHONY: check lint types test fmt install dev run image psql db-reset \
+        migrate db-wipe login chats channel index markets book config account user
 
-.DEFAULT_GOAL := help
+# Everything CI checks
+check: lint types test
 
-help:  ## List these targets
-	@grep -hE '^[a-z][a-z-]*:.*## ' $(MAKEFILE_LIST) \
-	  | sed -e 's/:[^#]*## /|/' \
-	  | awk -F'|' '{printf "  %-10s %s\n", $$1, $$2}'
-
-install:  ## Sync the virtualenv from uv.lock
-	uv sync
-
-fmt:  ## Format, and autofix what lints
-	uv run ruff format .
-	uv run ruff check --fix .
-
-lint:  ## Check formatting and lint
+# Formatting and lint rules
+lint:
 	uv run ruff format --check .
 	uv run ruff check .
 
-types:  ## mypy, strict
+# Types, strict
+types:
 	uv run mypy
 
-test:  ## pytest
+# Tests
+test:
 	uv run pytest
 
-check: lint types test  ## lint + types + test
+# Format, and fix what lints
+fmt:
+	uv run ruff format .
+	uv run ruff check --fix .
 
-dev:  ## Dev Postgres + the app, via process-compose
+# Install the locked dependencies
+install:
+	uv sync --locked
+
+# The whole dev stack, through process-compose
+dev: install
 	process-compose up
 
-run:  ## The service alone, in this shell
+# The service alone
+run:
 	uv run python -m autobet run
 
-migrate:  ## Apply pending migrations
+# Build the production image
+image:
+	docker build --tag autobet:local .
+
+# A shell on the dev database, as the app's role
+psql:
+	docker compose exec postgres psql -U autobet
+
+# Delete the dev database; the next `make dev` starts a new one
+db-reset:
+	docker compose down --volumes
+
+# Apply pending migrations
+migrate:
 	uv run python -m autobet migrate
 
-psql:  ## A shell on the dev database
-	docker compose exec postgres psql -U postgres -d autobet
+# Empty the schema, keeping the server
+db-wipe:
+	docker compose exec postgres psql -U autobet -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
 
-db-reset:  ## Delete the dev volume and start a fresh server
-	docker compose down -v
-	docker compose up -d postgres
-
-db-wipe:  ## Empty the schema, keeping the server
-	docker compose exec postgres psql -U postgres -d autobet -c \
-	  "DROP SCHEMA public CASCADE; CREATE SCHEMA public AUTHORIZATION postgres;"
-
-login:  ## Interactive auth; writes data/telethon.session
+# Interactive auth; writes data/telethon.session
+login:
 	uv run python -m autobet login
 
-chats:  ## Every chat id this session can see
+# Every chat id this session can see
+chats:
 	uv run python -m autobet chats
 
-channel:  ## Watched chats; ARGS="enable <chat_id>"
+# Watched chats; ARGS="enable <chat_id>"
+channel:
 	uv run python -m autobet channel $(ARGS)
 
-index:  ## Walk the board into the events table
+# Walk the board into the events table
+index:
 	uv run python -m autobet index
 
-markets:  ## Add bet types to data/markets.json; needs an index
+# Add bet types to data/markets.json; needs an index
+markets:
 	uv run python -m autobet markets
 
-book:  ## The book's endpoints; ARGS="<key> <value>", ARGS=--enable
+# The book's endpoints; ARGS="<key> <value>", ARGS=--enable
+book:
 	uv run python -m autobet book $(ARGS)
 
-config:  ## Stored settings; ARGS="<key> <value>", --reveal shows secrets
+# Stored settings; ARGS="<key> <value>", --reveal shows secrets
+config:
 	uv run python -m autobet config $(ARGS)
 
-account:  ## Accounts tips are staked through; ARGS="add <email>"
+# Accounts tips are staked through; ARGS="add <email>"
+account:
 	uv run python -m autobet account $(ARGS)
 
-user:  ## Each person's stake and limits; ARGS="<email> <key> <value>"
+# Each person's stake and limits; ARGS="<email> <key> <value>"
+user:
 	uv run python -m autobet user $(ARGS)

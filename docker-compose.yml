@@ -1,4 +1,3 @@
-# Dev only. Production Postgres is the one Coolify manages.
 name: autobet
 
 services:
@@ -7,19 +6,21 @@ services:
     container_name: autobet-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: autobet
-      POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - pg:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "autobet"]
-      interval: 60s
-      timeout: 3s
-      retries: 5
-      start_period: 10s
+    configs:
+      - source: role
+        target: /docker-entrypoint-initdb.d/role.sql
+
+configs:
+  role:
+    content: |
+      CREATE ROLE autobet LOGIN PASSWORD 'autobet';
+      CREATE DATABASE autobet OWNER autobet;
+      REVOKE ALL ON DATABASE autobet FROM PUBLIC;
 
 volumes:
   pg:
