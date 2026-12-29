@@ -83,18 +83,13 @@ class Events(Table):
         """Fixtures whose name contains every word, soonest first."""
         wanted = fold(query).split()
         found = [
-            event
-            for event in await self.all()
-            if all(word in fold(event.name) for word in wanted)
+            event for event in await self.all() if all(word in fold(event.name) for word in wanted)
         ]
 
-        return sorted(found, key=lambda one: (one.starts_at is None, one.starts_at))[
-            :limit
-        ]
+        return sorted(found, key=lambda one: (one.starts_at is None, one.starts_at))[:limit]
 
     async def summary(self) -> Record:
         """Counts about the index, for the dashboard."""
-        row = await self._db.fetchrow(_SUMMARY)
-        assert row is not None
+        [row] = await self._db.fetch(_SUMMARY)
 
         return row

@@ -28,7 +28,7 @@ _STYLE_VERSION = hashlib.sha256(
 ).hexdigest()[:12]
 
 
-def _style(request: Request) -> dict[str, str]:
+def _style(_request: Request) -> dict[str, str]:
     """The stylesheet's version, so its URL changes whenever its content does."""
     return {"style_version": _STYLE_VERSION}
 
@@ -49,14 +49,12 @@ class Flag:
     tone: str
 
 
-def _flag(yes: bool, when_yes: str, when_no: str) -> Flag:
+def _flag(when_yes: str, when_no: str, *, yes: bool) -> Flag:
     """The yes/no, and the colour each side of it carries."""
     return Flag("yes", when_yes) if yes else Flag("no", when_no)
 
 
-async def bets_page(
-    store: Store, page: int, user_id: int | None = None
-) -> dict[str, Any]:
+async def bets_page(store: Store, page: int, user_id: int | None = None) -> dict[str, Any]:
     """One page of tips that reached a verdict, and whether an older page follows."""
     rows = await store.recent_tips(_PAGE + 1, user_id, offset=(page - 1) * _PAGE)
 
@@ -139,14 +137,10 @@ class Context:
             return f"{shown}" if name in own else shown
 
         return {
-            "paper_mode": _flag(terms.paper_mode, "calm", "plain"),
+            "paper_mode": _flag("calm", "plain", yes=terms.paper_mode),
             "stake": theirs("stake", str(terms.stake)),
-            "max_odds_drop": theirs(
-                "max_odds_drop_percent", f"{terms.max_odds_drop_percent:g}%"
-            ),
-            "max_odds_rise": theirs(
-                "max_odds_rise_percent", f"{terms.max_odds_rise_percent:g}%"
-            ),
+            "max_odds_drop": theirs("max_odds_drop_percent", f"{terms.max_odds_drop_percent:g}%"),
+            "max_odds_rise": theirs("max_odds_rise_percent", f"{terms.max_odds_rise_percent:g}%"),
         }
 
     async def schedule(self, user_id: int) -> dict[str, list[BetLeg]]:
@@ -174,9 +168,7 @@ class Context:
             "sports": held["sports"],
             "tournaments": held["tournaments"],
             "markets": f"{held['markets']} across {held['priced']} fixtures",
-            "built": (
-                f"{humanize.naturaldelta(utcnow() - built)} ago" if built else "not yet"
-            ),
+            "built": (f"{humanize.naturaldelta(utcnow() - built)} ago" if built else "not yet"),
         }
 
     def status(self) -> dict[str, Any]:
@@ -185,9 +177,7 @@ class Context:
 
         return {
             "connected": self.telegram is not None and self.telegram.healthy(),
-            "last_message": (
-                "none yet" if idle is None else f"{humanize.naturaldelta(idle)} ago"
-            ),
+            "last_message": ("none yet" if idle is None else f"{humanize.naturaldelta(idle)} ago"),
             "messages_seen": self.state.processed,
             "tips_parsed": self.state.tips,
             "uptime": humanize.naturaldelta(self.state.uptime_seconds),
@@ -197,7 +187,7 @@ class Context:
         """The Telegram card: the probe's status, coloured and with the chats."""
         return self.status() | {
             "connected": _flag(
-                self.telegram is not None and self.telegram.healthy(), "good", "bad"
+                "good", "bad", yes=self.telegram is not None and self.telegram.healthy()
             ),
             "channels": list(self.telegram.channels) if self.telegram else [],
         }

@@ -39,7 +39,7 @@ class Bookmakers(Table):
 
         return Tippmixpro.model_validate(_known(row))
 
-    async def enable(self, enabled: bool, slug: str = TIPPMIXPRO) -> None:
+    async def enable(self, *, enabled: bool, slug: str = TIPPMIXPRO) -> None:
         """Enable or disable the bookmaker."""
         await self._db.execute(_ENABLE, slug, enabled)
 

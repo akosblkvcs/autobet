@@ -173,9 +173,7 @@ def _content(message: IncomingMessage) -> list[ContentBlockParam] | None:
         ]
 
     if message.text.strip():
-        return [
-            {"type": "text", "text": _TEXT_PROMPT + "\n\nThe message:\n" + message.text}
-        ]
+        return [{"type": "text", "text": _TEXT_PROMPT + "\n\nThe message:\n" + message.text}]
 
     return None
 
@@ -275,7 +273,7 @@ async def parse_tip(
             event=leg.event,
             market=leg.market,
             selection=leg.selection,
-            odds=leg.odds if leg.odds else None,
+            odds=leg.odds or None,
         )
         for leg in slip.legs
     )

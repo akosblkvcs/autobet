@@ -12,6 +12,16 @@ from autobet.web.context import Context, templates
 log = structlog.get_logger(__name__)
 
 
+def _answered(request: Request, code: str, state: str) -> Flow:
+    """The sign-in this answer belongs to, refused unless it matches."""
+    flow = load_flow(request)
+
+    if not code or not secrets.compare_digest(state, flow.state):
+        raise SignInError("the answer did not match the sign-in")
+
+    return flow
+
+
 def router(context: Context) -> APIRouter:
     """The /auth routes."""
     api = APIRouter(prefix="/auth")
@@ -24,7 +34,7 @@ def router(context: Context) -> APIRouter:
         try:
             url = await context.provider.authorize_url(flow)
         except SignInError as error:
-            log.error("sign_in_unavailable", detail=str(error))
+            log.exception("sign_in_unavailable", detail=str(error))
 
             return templates.TemplateResponse(
                 request, "signin_failed.html", {"reason": str(error)}, status_code=503
@@ -39,11 +49,7 @@ def router(context: Context) -> APIRouter:
     async def callback(request: Request, code: str = "", state: str = "") -> Response:
         """Check the provider's answer, then start a session."""
         try:
-            flow = load_flow(request)
-
-            if not code or not secrets.compare_digest(state, flow.state):
-                raise SignInError("the answer did not match the sign-in")
-
+            flow = _answered(request, code, state)
             profile = await context.provider.identify(code, flow)
         except SignInError as error:
             log.warning("sign_in_failed", detail=str(error))
@@ -54,7 +60,7 @@ def router(context: Context) -> APIRouter:
 
         admin = profile.email in context.settings.admin_emails
         user = await context.store.users.signed_in(
-            profile.sub, profile.email, profile.name, admin
+            profile.sub, profile.email, profile.name, admin=admin
         )
 
         # A disabled user gets no row back.

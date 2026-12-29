@@ -37,14 +37,8 @@ def _stopping() -> asyncio.Event:
     return stop
 
 
-async def run_service(settings: Settings) -> None:
-    """Run the Telegram client, the bet placer and the control plane."""
-    store = await Store.connect(settings.database_url, settings.encryption_key)
-    integrations = await store.config.integrations()
-    missing = [
-        name for name in Integrations.model_fields if not getattr(integrations, name)
-    ]
-
+async def _report_setup(settings: Settings, store: Store, missing: list[str]) -> None:
+    """Warn when sign-in is off or integrations are missing."""
     if not settings.auth_required:
         admin = await store.users.development_admin()
         log.warning("auth_disabled", acting_as=admin.email)
@@ -56,6 +50,24 @@ async def run_service(settings: Settings) -> None:
             fix=f"set them at http://{settings.http_host}:{settings.http_port}"
             "/admin/settings, then restart",
         )
+
+
+async def _start_telegram(telegram: Telegram, store: Store) -> None:
+    """Connect to Telegram and record the chats it watches."""
+    await telegram.start()
+
+    for chat_id, title in telegram.watched.items():
+        await store.channels.save(chat_id, title)
+
+    log.info("service_configured", channels=telegram.channels)
+
+
+async def run_service(settings: Settings) -> None:
+    """Run the Telegram client, the bet placer and the control plane."""
+    store = await Store.connect(settings.database_url, settings.encryption_key)
+    integrations = await store.config.integrations()
+    missing = [name for name in Integrations.model_fields if not getattr(integrations, name)]
+    await _report_setup(settings, store, missing)
 
     state = PipelineState()
     telegram = None if missing else Telegram(settings, integrations, store)
@@ -70,12 +82,7 @@ async def run_service(settings: Settings) -> None:
         )
 
     if telegram is not None:
-        await telegram.start()
-
-        for chat_id, title in telegram.watched.items():
-            await store.channels.save(chat_id, title)
-
-        log.info("service_configured", channels=telegram.channels)
+        await _start_telegram(telegram, store)
 
     server = _ManagedServer(
         uvicorn.Config(

@@ -16,7 +16,7 @@ class Policy(BaseModel):
         description="Record what every bet would have been and send nothing.",
     )
     stake: Decimal = Field(
-        default=Decimal("100"),
+        default=Decimal(100),
         ge=100,
         max_digits=12,
         decimal_places=2,

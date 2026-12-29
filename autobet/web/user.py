@@ -80,6 +80,73 @@ async def _account(
     )
 
 
+def _settings_routes(api: APIRouter, context: Context) -> None:
+    """The settings page: a person's own betting terms."""
+    store = context.store
+
+    @api.get("/settings", response_class=HTMLResponse)
+    async def settings(request: Request) -> Response:
+        session = await whoever(request, context)
+
+        return (
+            session if isinstance(session, Response) else await _settings(request, context, session)
+        )
+
+    @api.post("/settings")
+    async def set_term(request: Request, csrf: Field, key: Field, value: Blank = "") -> Response:
+        who = await _owner(request, context, csrf)
+
+        if isinstance(who, Response):
+            return who
+
+        try:
+            await store.user_settings.save(who.user.id, key, value or None)
+        except (ValidationError, ValueError) as refused:
+            return await _settings(request, context, who, _reason(refused))
+
+        return _back("/settings")
+
+
+def _account_routes(api: APIRouter, context: Context) -> None:
+    """The account page: the bookmaker login a person bets with."""
+    store = context.store
+
+    @api.get("/account", response_class=HTMLResponse)
+    async def account(request: Request) -> Response:
+        session = await whoever(request, context)
+
+        return (
+            session if isinstance(session, Response) else await _account(request, context, session)
+        )
+
+    @api.post("/account")
+    async def save_account(
+        request: Request, csrf: Field, username: Blank = "", password: Blank = ""
+    ) -> Response:
+        who = await _owner(request, context, csrf)
+
+        if isinstance(who, Response):
+            return who
+
+        if not username or not password:
+            return await _account(request, context, who, "both the username and the password")
+
+        await store.accounts.save(who.user.id, TIPPMIXPRO, username, password)
+
+        return _back("/account")
+
+    @api.post("/account/forget")
+    async def forget_account(request: Request, csrf: Field) -> Response:
+        who = await _owner(request, context, csrf)
+
+        if isinstance(who, Response):
+            return who
+
+        await store.accounts.delete(who.user.id, TIPPMIXPRO)
+
+        return _back("/account")
+
+
 def router(context: Context) -> APIRouter:
     """Build the routes every signed-in person has for their own bets."""
     api = APIRouter()
@@ -98,69 +165,7 @@ def router(context: Context) -> APIRouter:
             {**await bets_page(store, page, session.user.id), "session": session},
         )
 
-    @api.get("/settings", response_class=HTMLResponse)
-    async def settings(request: Request) -> Response:
-        session = await whoever(request, context)
-
-        return (
-            session
-            if isinstance(session, Response)
-            else await _settings(request, context, session)
-        )
-
-    @api.post("/settings")
-    async def set_term(
-        request: Request, csrf: Field, key: Field, value: Blank = ""
-    ) -> Response:
-        who = await _owner(request, context, csrf)
-
-        if isinstance(who, Response):
-            return who
-
-        try:
-            await store.user_settings.save(who.user.id, key, value or None)
-        except (ValidationError, ValueError) as refused:
-            return await _settings(request, context, who, _reason(refused))
-
-        return _back("/settings")
-
-    @api.get("/account", response_class=HTMLResponse)
-    async def account(request: Request) -> Response:
-        session = await whoever(request, context)
-
-        return (
-            session
-            if isinstance(session, Response)
-            else await _account(request, context, session)
-        )
-
-    @api.post("/account")
-    async def save_account(
-        request: Request, csrf: Field, username: Blank = "", password: Blank = ""
-    ) -> Response:
-        who = await _owner(request, context, csrf)
-
-        if isinstance(who, Response):
-            return who
-
-        if not username or not password:
-            return await _account(
-                request, context, who, "both the username and the password"
-            )
-
-        await store.accounts.save(who.user.id, TIPPMIXPRO, username, password)
-
-        return _back("/account")
-
-    @api.post("/account/forget")
-    async def forget_account(request: Request, csrf: Field) -> Response:
-        who = await _owner(request, context, csrf)
-
-        if isinstance(who, Response):
-            return who
-
-        await store.accounts.delete(who.user.id, TIPPMIXPRO)
-
-        return _back("/account")
+    _settings_routes(api, context)
+    _account_routes(api, context)
 
     return api

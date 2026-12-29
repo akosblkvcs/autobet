@@ -2,8 +2,7 @@
 
 import asyncio
 import math
-from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import structlog
 
@@ -29,12 +28,17 @@ from autobet.storage import Store
 log = structlog.get_logger(__name__)
 
 
-def _priced(tip: Tip, offers: Sequence[LegOffer]) -> tuple[float, float | None]:
-    """The whole slip's live price, and how far it sits below the tipster's."""
-    live = math.prod(offer.odds for offer in offers)
-    drop = None if tip.odds is None else (tip.odds - live) / tip.odds * 100
+@dataclass(frozen=True, slots=True)
+class _Priced:
+    """A slip that is the bet the tipster sent: their price for it and the live one."""
 
-    return live, drop
+    quoted: float
+    live: float
+
+    @property
+    def drop(self) -> float:
+        """How far the live price sits below the tipster's, in percent."""
+        return (self.quoted - self.live) / self.quoted * 100
 
 
 class Bookmaker:
@@ -57,11 +61,12 @@ class Bookmaker:
 
         self._report(tip, offers)
 
+        checked = self._checked(tip, offers)
         shared = BetResult(
             tip=tip,
             placed_at=utcnow(),
             resolutions=tuple(resolutions),
-            refusal=self._mismatched(tip, offers),
+            refusal=checked if isinstance(checked, Refusal) else None,
         )
         accounts = await self._store.accounts.all(TIPPMIXPRO)
 
@@ -86,9 +91,7 @@ class Bookmaker:
                 ),
             )
 
-        held = await self._store.user_settings.all(
-            [account.user_id for account in accounts]
-        )
+        held = await self._store.user_settings.all([account.user_id for account in accounts])
         terms = [held[account.user_id].over(policy) for account in accounts]
         staked = (
             {}
@@ -106,9 +109,7 @@ class Bookmaker:
         return Placement(
             resolutions=shared.resolutions,
             results=tuple(
-                self._blown(shared, account, own, one)
-                if isinstance(one, BaseException)
-                else one
+                self._blown(shared, account, own, one) if isinstance(one, BaseException) else one
                 for account, own, one in zip(accounts, terms, bets, strict=True)
             ),
         )
@@ -136,26 +137,23 @@ class Bookmaker:
     ) -> BetResult:
         """One account's verdict: the tip's own faults, then this person's terms."""
         result = replace(shared, user_id=account.user_id, stake=terms.stake)
+        checked = self._checked(shared.tip, list(shared.offers))
 
-        if shared.refusal is not None:
-            return result
+        if isinstance(checked, Refusal):
+            return replace(result, refusal=checked)
 
         if terms.paused:
-            return replace(
-                result, refusal=Refusal(RefusalCode.USER_PAUSED, "paused by the user")
-            )
+            return replace(result, refusal=Refusal(RefusalCode.USER_PAUSED, "paused by the user"))
 
         if already is not None:
             return replace(result, refusal=Refusal(RefusalCode.DUPLICATE, already))
 
-        placeable = [offer for offer in shared.offers if offer is not None]
-        beyond = self._beyond_limits(shared.tip, placeable, terms)
+        beyond = self._beyond_limits(checked, terms)
 
         if beyond is not None:
             return replace(result, refusal=beyond)
 
-        live, _ = _priced(shared.tip, placeable)
-        unsent = f"{terms.stake} at {live:.3f}"
+        unsent = f"{terms.stake} at {checked.live:.3f}"
 
         if terms.paper_mode:
             return replace(result, refusal=Refusal(RefusalCode.PAPER_MODE, unsent))
@@ -176,9 +174,7 @@ class Bookmaker:
                 offer_id=offer.offer_id,
                 tipster_odds=leg.odds,
                 live_odds=offer.odds,
-                drop_percent=(
-                    None if offer.drop_percent is None else round(offer.drop_percent, 1)
-                ),
+                drop_percent=(None if offer.drop_percent is None else round(offer.drop_percent, 1)),
             )
 
     async def _staked(
@@ -225,13 +221,9 @@ class Bookmaker:
         if not reference:
             log.error("bet_not_confirmed", answer=answer, user=account.user_id)
 
-            return replace(
-                result, refusal=Refusal(RefusalCode.BOOK_REJECTED, "no bet id returned")
-            )
+            return replace(result, refusal=Refusal(RefusalCode.BOOK_REJECTED, "no bet id returned"))
 
-        log.info(
-            "bet_accepted", reference=reference, stake=terms.stake, user=account.user_id
-        )
+        log.info("bet_accepted", reference=reference, stake=terms.stake, user=account.user_id)
 
         return replace(result, reference=reference)
 
@@ -255,19 +247,14 @@ class Bookmaker:
 
         return await mint_ce_session(book, username, password)
 
-    def _refuse(
-        self, tip: Tip, offers: list[LegOffer | None], terms: Terms
-    ) -> Refusal | None:
+    def _refuse(self, tip: Tip, offers: list[LegOffer | None], terms: Terms) -> Refusal | None:
         """Say why this person must not stake this tip, or None when they may."""
-        mismatched = self._mismatched(tip, offers)
+        checked = self._checked(tip, offers)
 
-        if mismatched is not None:
-            return mismatched
+        return checked if isinstance(checked, Refusal) else self._beyond_limits(checked, terms)
 
-        return self._beyond_limits(tip, [o for o in offers if o is not None], terms)
-
-    def _mismatched(self, tip: Tip, offers: list[LegOffer | None]) -> Refusal | None:
-        """Signs this is not the bet the tipster sent: correctness, not policy."""
+    def _checked(self, tip: Tip, offers: list[LegOffer | None]) -> Refusal | _Priced:
+        """The slip's prices, or why it is not the bet the tipster sent: correctness, not policy."""
         placeable = [offer for offer in offers if offer is not None]
 
         if len(placeable) != len(offers):
@@ -283,16 +270,12 @@ class Bookmaker:
         if tip.odds is None:
             return Refusal(RefusalCode.UNPRICED, "the tipster quoted no price")
 
-        return None
+        return _Priced(tip.odds, math.prod(offer.odds for offer in placeable))
 
-    def _beyond_limits(
-        self, tip: Tip, offers: list[LegOffer], terms: Terms
-    ) -> Refusal | None:
+    def _beyond_limits(self, priced: _Priced, terms: Terms) -> Refusal | None:
         """The band this person's price must fall in, theirs to widen or narrow."""
-        live, drop = _priced(tip, offers)
-        assert tip.odds is not None  # `_mismatched` refuses an unpriced tip first
-        assert drop is not None
-        prices = f"{live:.3f} against {tip.odds:.3f}"
+        drop = priced.drop
+        prices = f"{priced.live:.3f} against {priced.quoted:.3f}"
 
         if drop > terms.max_odds_drop_percent:
             return Refusal(

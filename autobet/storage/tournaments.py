@@ -32,9 +32,7 @@ class Tournaments(Table):
 
     async def save(self, walked: Sequence[IndexedTournament]) -> None:
         """Save tournaments, replacing any with the same id."""
-        await self._db.executemany(
-            _SAVE, [(one.id, one.sport_id, one.upcoming) for one in walked]
-        )
+        await self._db.executemany(_SAVE, [(one.id, one.sport_id, one.upcoming) for one in walked])
 
     async def delete(self, tournament_ids: Sequence[str]) -> None:
         """Delete these tournaments and their events."""

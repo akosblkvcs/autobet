@@ -169,14 +169,10 @@ def _activity_routes(api: APIRouter, context: Context) -> None:
 
         await store.bets.settle(tip_id, result)
 
-        return RedirectResponse(
-            f"/admin/activity?page={page}#tip-{tip_id}", status_code=303
-        )
+        return RedirectResponse(f"/admin/activity?page={page}#tip-{tip_id}", status_code=303)
 
     @api.post("/delete")
-    async def delete(
-        request: Request, csrf: Field, tip_id: Number, page: PageNumber
-    ) -> Response:
+    async def delete(request: Request, csrf: Field, tip_id: Number, page: PageNumber) -> Response:
         who = await _actor(request, context, csrf)
 
         if isinstance(who, Response):
@@ -187,34 +183,13 @@ def _activity_routes(api: APIRouter, context: Context) -> None:
         return RedirectResponse(f"/admin/activity?page={page}", status_code=303)
 
 
-def router(context: Context) -> APIRouter:
-    """The /admin routes."""
-    api = APIRouter(prefix="/admin")
+def _settings_routes(api: APIRouter, context: Context) -> None:
+    """The settings tab: the app's own configuration."""
     store = context.store
-
-    @api.get("")
-    async def index(request: Request) -> Response:
-        guarded = await admin_only(request, context)
-
-        return guarded if isinstance(guarded, Response) else _back("activity")
 
     @api.get("/settings", response_class=HTMLResponse)
     async def settings_tab(request: Request) -> Response:
         return await _show(request, context, _settings)
-
-    @api.get("/books", response_class=HTMLResponse)
-    async def books_tab(request: Request) -> Response:
-        return await _show(request, context, _books)
-
-    @api.get("/users", response_class=HTMLResponse)
-    async def users_tab(request: Request) -> Response:
-        return await _show(request, context, _users)
-
-    @api.get("/channels", response_class=HTMLResponse)
-    async def channels_tab(request: Request) -> Response:
-        return await _show(request, context, _channels)
-
-    _activity_routes(api, context)
 
     @api.post("/setting")
     async def save_setting(
@@ -236,10 +211,17 @@ def router(context: Context) -> APIRouter:
 
         return _back("settings")
 
+
+def _books_routes(api: APIRouter, context: Context) -> None:
+    """The books tab: each bookmaker's configuration, and switching it on."""
+    store = context.store
+
+    @api.get("/books", response_class=HTMLResponse)
+    async def books_tab(request: Request) -> Response:
+        return await _show(request, context, _books)
+
     @api.post("/books")
-    async def save_book(
-        request: Request, csrf: Field, key: Field, value: Field = ""
-    ) -> Response:
+    async def save_book(request: Request, csrf: Field, key: Field, value: Field = "") -> Response:
         who = await _actor(request, context, csrf)
 
         if isinstance(who, Response):
@@ -259,9 +241,41 @@ def router(context: Context) -> APIRouter:
         if isinstance(who, Response):
             return who
 
-        await store.bookmakers.enable(True)
+        await store.bookmakers.enable(enabled=True)
 
         return _back("books")
+
+
+def _users_routes(api: APIRouter, context: Context) -> None:
+    """The users tab: everyone who signed in, and disabling one."""
+    store = context.store
+
+    @api.get("/users", response_class=HTMLResponse)
+    async def users_tab(request: Request) -> Response:
+        return await _show(request, context, _users)
+
+    @api.post("/user")
+    async def set_user(request: Request, csrf: Field, user_id: Number, active: Switch) -> Response:
+        who = await _actor(request, context, csrf)
+
+        if isinstance(who, Response):
+            return who
+
+        if user_id == who.user.id:
+            return await _users(request, context, who, "disabling yourself would lock you out")
+
+        await store.set_user_status(user_id, active=active)
+
+        return _back("users")
+
+
+def _channels_routes(api: APIRouter, context: Context) -> None:
+    """The channels tab: the Telegram chats tips are read from."""
+    store = context.store
+
+    @api.get("/channels", response_class=HTMLResponse)
+    async def channels_tab(request: Request) -> Response:
+        return await _show(request, context, _channels)
 
     @api.post("/channel")
     async def set_channel(
@@ -279,22 +293,21 @@ def router(context: Context) -> APIRouter:
 
         return _back("channels")
 
-    @api.post("/user")
-    async def set_user(
-        request: Request, csrf: Field, user_id: Number, active: Switch
-    ) -> Response:
-        who = await _actor(request, context, csrf)
 
-        if isinstance(who, Response):
-            return who
+def router(context: Context) -> APIRouter:
+    """The /admin routes."""
+    api = APIRouter(prefix="/admin")
 
-        if user_id == who.user.id:
-            return await _users(
-                request, context, who, "disabling yourself would lock you out"
-            )
+    @api.get("")
+    async def index(request: Request) -> Response:
+        guarded = await admin_only(request, context)
 
-        await store.set_user_status(user_id, active)
+        return guarded if isinstance(guarded, Response) else _back("activity")
 
-        return _back("users")
+    _activity_routes(api, context)
+    _settings_routes(api, context)
+    _books_routes(api, context)
+    _users_routes(api, context)
+    _channels_routes(api, context)
 
     return api
