@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import StrEnum
 
-type JsonValue = str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
+type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
 """A value as JSON holds it: what a setting is stored as."""
 
 
@@ -232,7 +232,7 @@ class Verdict:
     error: str | None = None
     reference: str | None = None
     state: BetState = BetState.PLACED
-    stake: Decimal = Decimal("0")
+    stake: Decimal = Decimal(0)
     settlement: str | None = None
 
 
@@ -284,7 +284,7 @@ class BetResult:
     user_id: int | None = None
     """Whose bet this is. None while nobody holds credentials for the book."""
 
-    stake: Decimal = Decimal("0")
+    stake: Decimal = Decimal(0)
     """What this account staked, or would have. Zero only on the unowned row."""
 
     @property

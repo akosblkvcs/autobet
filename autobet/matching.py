@@ -17,11 +17,12 @@ from autobet.nations import NATIONS
 
 log = structlog.get_logger(__name__)
 
+_HALF_GOAL = 0.5
 _MIN_SCORE = 0.85
 _MIN_GAP = 0.05
 _CERTAIN = 0.95
 
-_FIXTURE_SIDES = re.compile(r" [-–—] | vs\.? ")
+_FIXTURE_SIDES = re.compile(r" [-\u2013\u2014] | vs\.? ")
 _DECIMAL_LINE = re.compile(r"(\d+)[.,](\d+)")
 _HANDICAP_LINE = re.compile(r"hendikep ([-+]?\d+(?:\.\d+)?)\b")
 _SPLIT_LINE = re.compile(r"([-+]?\d+(?:\.\d+)?)\s*[,/&]\s*([-+]?\d+(?:\.\d+)?)")
@@ -81,13 +82,13 @@ def _quartered(pair: re.Match[str]) -> str:
     """Two lines half a goal apart are the quarter line between them."""
     low, high = float(pair.group(1)), float(pair.group(2))
 
-    return f"{(low + high) / 2:g}" if abs(low - high) == 0.5 else pair.group(0)  # noqa: PLR2004
+    return f"{(low + high) / 2:g}" if abs(low - high) == _HALF_GOAL else pair.group(0)
 
 
 def _normalise(name: str) -> str:
     """Reduce a market name to what the slip and the feed agree on."""
     name = _SCORE.sub(lambda m: f"{m.group(1)}-{m.group(2)}", name)
-    name = name.replace("–", "-").replace("—", "-")
+    name = name.replace("\N{EN DASH}", "-").replace("\N{EM DASH}", "-")
     name = _DECIMAL_LINE.sub(lambda m: f"{m.group(1)}.{m.group(2)}", name)
 
     return " ".join(_SPLIT_LINE.sub(_quartered, name).split()).casefold()
@@ -111,7 +112,7 @@ def _lined(market: str, leg: TipLeg) -> list[str]:
     return [market.replace(_LINE_SLOT, f"{line:g}") for line in _lines_named(leg)]
 
 
-def _sided(market: str, leg: TipLeg, event: IndexedEvent) -> list[str]:
+def _sided(market: str, event: IndexedEvent) -> list[str]:
     """The market with the team named as the book names it, as well as as written."""
     sides = two_sides(event.name)
 
@@ -141,9 +142,7 @@ def _as_tipped(event: IndexedEvent, leg: TipLeg) -> IndexedEvent:
     if sides is None:
         return event
 
-    return replace(
-        event, home=(*event.home, fold(sides[0])), away=(*event.away, fold(sides[1]))
-    )
+    return replace(event, home=(*event.home, fold(sides[0])), away=(*event.away, fold(sides[1])))
 
 
 def _asian(market: str) -> list[str]:
@@ -161,7 +160,7 @@ def _asked(leg: TipLeg, event: IndexedEvent) -> list[str]:
         asked
         for market in _lined(leg.market, leg)
         for named in _asian(market)
-        for asked in _sided(named, leg, event)
+        for asked in _sided(named, event)
     ]
 
 
@@ -193,10 +192,12 @@ def _initials(folded: str) -> str:
 
 
 def two_sides(name: str) -> tuple[str, str] | None:
-    """Split `A - B`, `A – B` or `A vs. B` into its two competitors, or None."""
-    parts = [part.strip() for part in _FIXTURE_SIDES.split(name)]
-
-    return (parts[0], parts[1]) if len(parts) == 2 else None  # noqa: PLR2004
+    """Split `A - B` (hyphen, en dash or em dash) or `A vs. B` into its two competitors, or None."""
+    match [part.strip() for part in _FIXTURE_SIDES.split(name)]:
+        case [home, away]:
+            return home, away
+        case _:
+            return None
 
 
 def _marks(name: str) -> frozenset[str]:
@@ -351,13 +352,10 @@ def _of_sport(events: Sequence[IndexedEvent], sport: str) -> Sequence[IndexedEve
     return [event for event in events if event.sport == sport] or events
 
 
-def _fits(
-    sides: tuple[str, str], candidates: Sequence[IndexedEvent]
-) -> list[IndexedEvent]:
+def _fits(sides: tuple[str, str], candidates: Sequence[IndexedEvent]) -> list[IndexedEvent]:
     """Every fixture the names fit: one is a match, several a tie, none a miss."""
     scored = [
-        (_score(sides[0], event.home), _score(sides[1], event.away), event)
-        for event in candidates
+        (_score(sides[0], event.home), _score(sides[1], event.away), event) for event in candidates
     ]
     average = _top([((home + away) / 2, event) for home, away, event in scored])
 
@@ -455,13 +453,9 @@ def _line(text: str) -> float:
 
 def _lines_named(leg: TipLeg) -> frozenset[float]:
     """Every signed line the leg names, in its market or in its selection."""
-    spelled = (
-        _normalise(f"{leg.market} {leg.selection}").replace("(", " ").replace(")", " ")
-    )
+    spelled = _normalise(f"{leg.market} {leg.selection}").replace("(", " ").replace(")", " ")
 
-    return frozenset(
-        _line(word) for word in spelled.split() if _LINE_TOKEN.fullmatch(word)
-    )
+    return frozenset(_line(word) for word in spelled.split() if _LINE_TOKEN.fullmatch(word))
 
 
 def _names_side_line(leg: TipLeg, outcome: str) -> bool:

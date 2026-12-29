@@ -87,9 +87,7 @@ class Store(Tables):
         async with self.transaction() as tx:
             tip_id = await tx.tips.save(tip)
 
-            for position, (leg, resolution) in enumerate(
-                zip(tip.legs, resolutions, strict=True)
-            ):
+            for position, (leg, resolution) in enumerate(zip(tip.legs, resolutions, strict=True)):
                 leg_id = await tx.tip_legs.save(tip_id, position, leg)
 
                 if resolution is None:
@@ -118,10 +116,10 @@ class Store(Tables):
             await tx.tournaments.save(walked)
             await tx.events.save(events)
 
-    async def set_user_status(self, user_id: int, active: bool) -> None:
+    async def set_user_status(self, user_id: int, *, active: bool) -> None:
         """Enable or disable a user. Disabling also ends their sessions."""
         async with self.transaction() as tx:
-            await tx.users.set_status(user_id, active)
+            await tx.users.set_status(user_id, active=active)
 
             if not active:
                 await tx.sessions.revoke(user_id)

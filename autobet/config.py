@@ -2,10 +2,9 @@
 
 import ipaddress
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BeforeValidator, SecretStr, field_validator
-from pydantic_core.core_schema import ValidationInfo
+from pydantic import BeforeValidator, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode
 
 from autobet import crypto
@@ -46,35 +45,31 @@ class Settings(BaseSettings):
 
         return value
 
-    @field_validator("auth_required")
-    @classmethod
-    def _closed(cls, value: bool, info: ValidationInfo) -> bool:
+    @model_validator(mode="after")
+    def _closed(self) -> Self:
         """A sign-in that production can waive is not a sign-in."""
-        if value:
-            return value
+        if self.auth_required:
+            return self
 
-        if info.data.get("environment") != "development":
+        if self.environment != "development":
             raise ValueError("AUTH_REQUIRED=False is only allowed in development")
 
-        host = str(info.data.get("http_host", ""))
-
-        if not _loopback(host):
+        if not _loopback(self.http_host):
             raise ValueError(
-                f"AUTH_REQUIRED=False needs a loopback HTTP_HOST, not {host!r}"
+                f"AUTH_REQUIRED=False needs a loopback HTTP_HOST, not {self.http_host!r}"
             )
 
-        return value
+        return self
 
-    @field_validator("oidc_issuer")
-    @classmethod
-    def _trusted(cls, value: str, info: ValidationInfo) -> str:
-        """The code and the client secret travel to this host, so it means TLS."""
-        development = info.data.get("environment") == "development"
+    @model_validator(mode="after")
+    def _trusted(self) -> Self:
+        """The code and the client secret travel to the issuer, so it means TLS."""
+        issuer = self.oidc_issuer
 
-        if value and not value.startswith("https://") and not development:
+        if issuer and not issuer.startswith("https://") and self.environment != "development":
             raise ValueError("OIDC_ISSUER must be an https:// URL")
 
-        return value
+        return self
 
     environment: Literal["development", "production"] = "development"
     log_level: LogLevel = "INFO"

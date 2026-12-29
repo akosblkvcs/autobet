@@ -33,12 +33,8 @@ class Tippmixpro(BaseModel):
 
     site: str = Field(default="", description="Public site, sent as Origin and Referer.")
     api: str = Field(default="", description="Player API, where the login POST goes.")
-    loader: str = Field(
-        default="", description="EveryMatrix loader that mints ceSession."
-    )
-    ws: str = Field(
-        default="", description="Feed socket; wss:// only, it carries the token."
-    )
+    loader: str = Field(default="", description="EveryMatrix loader that mints ceSession.")
+    ws: str = Field(default="", description="Feed socket; wss:// only, it carries the token.")
     realm: str = Field(default="", description="WAMP realm the socket says hello with.")
     operator: str = Field(default="", description="Operator id every topic is scoped by.")
 

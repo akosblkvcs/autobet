@@ -121,9 +121,7 @@ class Connection:
 
         return username
 
-    async def place_bet(
-        self, offers: Sequence[LegOffer], stake: Decimal
-    ) -> dict[str, Any]:
+    async def place_bet(self, offers: Sequence[LegOffer], stake: Decimal) -> dict[str, Any]:
         """Place one bet covering every leg, and return whatever the feed says."""
         return await self.call(
             "/sports#placeBetV2",

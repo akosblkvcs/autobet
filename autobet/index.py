@@ -74,9 +74,7 @@ class Index:
                         indexed_event(records, tournament_id)
                         for records in await self._fixtures(connection, tournament_id)
                     ]
-                    walked.append(
-                        IndexedTournament(tournament_id, sport, _upcoming(tournament))
-                    )
+                    walked.append(IndexedTournament(tournament_id, sport, _upcoming(tournament)))
 
         await self._store.replace_index(events, walked)
 
@@ -84,14 +82,10 @@ class Index:
 
         return len(events)
 
-    async def resolve(
-        self, connection: Connection, tip: Tip, read: ReadLeg
-    ) -> list[LegResolution]:
+    async def resolve(self, connection: Connection, tip: Tip, read: ReadLeg) -> list[LegResolution]:
         """Map every leg of a tip to the offer that would be staked."""
         events = await self._store.events.all()
-        found = [
-            await self._resolve_leg(connection, events, leg, read) for leg in tip.legs
-        ]
+        found = [await self._resolve_leg(connection, events, leg, read) for leg in tip.legs]
         missing = [
             leg
             for leg, resolution in zip(tip.legs, found, strict=True)
@@ -183,9 +177,7 @@ class Index:
         choice = (
             0
             if fitted and len(markets) == 1
-            else await read(
-                leg, f"market of {event.name}", [str(one["name"]) for one in markets]
-            )
+            else await read(leg, f"market of {event.name}", [str(one["name"]) for one in markets])
         )
 
         if choice is None:
@@ -265,9 +257,7 @@ class Index:
             ]
         )
 
-    async def _matches(
-        self, connection: Connection, tournament: str
-    ) -> list[list[dict[str, Any]]]:
+    async def _matches(self, connection: Connection, tournament: str) -> list[list[dict[str, Any]]]:
         """One fixture's records in every language, merged on the fixture id."""
         found: dict[str, list[dict[str, Any]]] = {}
         for language in _LANGUAGES:

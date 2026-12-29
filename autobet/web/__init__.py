@@ -15,7 +15,7 @@ from autobet.web.auth import Provider
 from autobet.web.context import Context, templates
 
 
-async def _not_found(request: Request, error: Exception) -> Response:
+async def _not_found(request: Request, _error: Exception) -> Response:
     """The page for an unknown address."""
     return templates.TemplateResponse(request, "not_found.html", status_code=404)
 

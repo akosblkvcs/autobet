@@ -55,9 +55,7 @@ def to_user(row: Record) -> User:
 class Users(Table):
     """Users who signed in, and their roles."""
 
-    async def signed_in(
-        self, subject: str, email: str, name: str, admin: bool
-    ) -> User | None:
+    async def signed_in(self, subject: str, email: str, name: str, *, admin: bool) -> User | None:
         """The user signing in, created if new. None if disabled."""
         role = Role.ADMIN if admin else Role.USER
         row = await self._db.fetchrow(_SIGNED_IN, subject, email, name, role)
@@ -66,13 +64,12 @@ class Users(Table):
 
     async def development_admin(self) -> User:
         """The admin used for signing in during development, created if missing."""
-        row = await self._db.fetchrow(
+        [row] = await self._db.fetch(
             _DEVELOPMENT_ADMIN,
             DEVELOPMENT_SUBJECT,
             _DEVELOPMENT_EMAIL,
             _DEVELOPMENT_NAME,
         )
-        assert row is not None
 
         return to_user(row)
 
@@ -97,6 +94,6 @@ class Users(Table):
         """The users with this email."""
         return [to_user(row) for row in await self._db.fetch(_MATCHING, email)]
 
-    async def set_status(self, user_id: int, active: bool) -> None:
+    async def set_status(self, user_id: int, *, active: bool) -> None:
         """Enable or disable a user."""
         await self._db.execute(_SET_STATUS, user_id, "active" if active else "disabled")

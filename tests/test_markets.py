@@ -23,6 +23,4 @@ def test_family_leaves_a_market_without_line_or_team_alone() -> None:
 
 def test_family_replaces_the_longer_side_first() -> None:
     """One side's name can contain the other's, and the longer one must win."""
-    assert family("FC Dundee 2 gólszám 4.5", ("Dundee", "FC Dundee 2")) == (
-        "{csapat} gólszám {N}"
-    )
+    assert family("FC Dundee 2 gólszám 4.5", ("Dundee", "FC Dundee 2")) == ("{csapat} gólszám {N}")

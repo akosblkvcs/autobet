@@ -208,9 +208,7 @@ class Bets(Table):
 
     async def standing(self, user_id: int, since: datetime) -> list[BetLeg]:
         """The legs of a user's placed and paper bets, soonest first."""
-        return [
-            _to_bet_leg(row) for row in await self._db.fetch(_STANDING, user_id, since)
-        ]
+        return [_to_bet_leg(row) for row in await self._db.fetch(_STANDING, user_id, since)]
 
     async def holding(self, offers: Sequence[LegOffer]) -> dict[int, str]:
         """Users who already bet on any of these markets, and from which channel."""
@@ -228,8 +226,7 @@ class Bets(Table):
 
     async def totals(self, user_id: int) -> dict[str, int]:
         """A user's bets, counted by outcome."""
-        row = await self._db.fetchrow(_TOTALS, user_id)
-        assert row is not None
+        [row] = await self._db.fetch(_TOTALS, user_id)
 
         return dict(row)
 

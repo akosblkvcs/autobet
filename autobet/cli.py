@@ -101,7 +101,7 @@ async def cmd_migrate(settings: Settings) -> None:
 
 
 async def cmd_config(
-    settings: Settings, key: str | None, value: str | None, reveal: bool
+    settings: Settings, key: str | None, value: str | None, *, reveal: bool
 ) -> None:
     """Show the stored configuration, or set one value."""
     store = await Store.connect(settings.database_url, settings.encryption_key)
@@ -129,7 +129,7 @@ async def cmd_config(
 
 
 async def cmd_book(
-    settings: Settings, key: str | None, value: str | None, enable: bool, disable: bool
+    settings: Settings, key: str | None, value: str | None, *, enable: bool, disable: bool
 ) -> None:
     """Show the book's endpoints, set one, or let the book be used."""
     store = await Store.connect(settings.database_url, settings.encryption_key)
@@ -138,7 +138,7 @@ async def cmd_book(
         await store.bookmakers.save(key, value)
 
     if enable or disable:
-        await store.bookmakers.enable(enable)
+        await store.bookmakers.enable(enabled=enable)
 
     stored = await store.bookmakers.stored()
 
@@ -192,7 +192,10 @@ async def cmd_account(settings: Settings, action: str | None, whom: str | None) 
 
         if action == "add":
             await store.accounts.save(
-                user.id, TIPPMIXPRO, input("username: "), getpass("password: ")
+                user.id,
+                TIPPMIXPRO,
+                await asyncio.to_thread(input, "username: "),
+                await asyncio.to_thread(getpass, "password: "),
             )
         else:
             await store.accounts.delete(user.id, TIPPMIXPRO)
@@ -204,10 +207,7 @@ async def cmd_account(settings: Settings, action: str | None, whom: str | None) 
 
     for account in accounts:
         owner = await store.users.get(account.user_id)
-        print(
-            f"{account.user_id:>4}  {(owner.display if owner else '?'):<28} "
-            f"{account.username}"
-        )
+        print(f"{account.user_id:>4}  {(owner.display if owner else '?'):<28} {account.username}")
 
     await store.close()
 
@@ -238,12 +238,12 @@ async def cmd_user(
         held = await store.user_settings.get(person.user.id)
         own = held.overrides
         terms = held.over(policy)
-        drop = _shown(terms.max_odds_drop_percent, "max_odds_drop_percent" in own)
-        rise = _shown(terms.max_odds_rise_percent, "max_odds_rise_percent" in own)
+        drop = _shown(terms.max_odds_drop_percent, own="max_odds_drop_percent" in own)
+        rise = _shown(terms.max_odds_rise_percent, own="max_odds_rise_percent" in own)
         print(
             f"{person.user.id:>4}  {person.user.display:<28} "
             f"{'paused' if terms.paused else 'active':<7} "
-            f"stake {_shown(terms.stake, 'stake' in own):<9} "
+            f"stake {_shown(terms.stake, own='stake' in own):<9} "
             f"drop {drop:<8} rise {rise}"
         )
 
@@ -258,14 +258,12 @@ def _own(raw: str) -> JsonValue:
     return None if raw in ("default", "service") else raw
 
 
-def _shown(value: object, own: bool) -> str:
+def _shown(value: object, *, own: bool) -> str:
     """One of somebody's terms, starred when it is the service's rather than theirs."""
     return f"{value}" if own else f"{value}*"
 
 
-async def cmd_channel(
-    settings: Settings, action: str | None, chat_id: int | None
-) -> None:
+async def cmd_channel(settings: Settings, action: str | None, chat_id: int | None) -> None:
     """List the watched chats, or enable and disable one."""
     store = await Store.connect(settings.database_url, settings.encryption_key)
 
@@ -308,10 +306,7 @@ async def cmd_markets(settings: Settings) -> None:
 
     markets.save(vocabulary, settings.market_families)
 
-    added = sum(
-        len(set(names) - set(before.get(sport, ())))
-        for sport, names in vocabulary.items()
-    )
+    added = sum(len(set(names) - set(before.get(sport, ()))) for sport, names in vocabulary.items())
 
     print(
         f"{sum(len(names) for names in vocabulary.values())} bet types "
@@ -332,9 +327,9 @@ def _commands(
         "migrate": lambda: cmd_migrate(settings),
         "markets": lambda: cmd_markets(settings),
         "index": lambda: cmd_index(settings),
-        "config": lambda: cmd_config(settings, args.key, args.value, args.reveal),
+        "config": lambda: cmd_config(settings, args.key, args.value, reveal=args.reveal),
         "book": lambda: cmd_book(
-            settings, args.key, args.value, args.enable, args.disable
+            settings, args.key, args.value, enable=args.enable, disable=args.disable
         ),
         "user": lambda: cmd_user(settings, args.whom, args.key, args.value),
         "account": lambda: cmd_account(settings, args.action, args.whom),
@@ -346,14 +341,12 @@ def main(argv: list[str] | None = None) -> int:
     """Parse arguments and dispatch to the selected command."""
     args = build_parser().parse_args(argv)
     settings = load_settings()
-    configure_logging(
-        settings.log_level, json_output=settings.environment == "production"
-    )
+    configure_logging(settings.log_level, json_output=settings.environment == "production")
 
     try:
         asyncio.run(_commands(settings, args)[args.command]())
     except SessionError as error:
-        log.error(
+        log.exception(
             "session_unusable",
             reason=str(error),
             session=str(settings.telegram_session),

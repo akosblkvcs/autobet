@@ -6,7 +6,6 @@
 import asyncio
 import sqlite3
 from collections.abc import AsyncIterator
-from typing import Any
 
 import structlog
 from telethon import TelegramClient, events
@@ -61,9 +60,7 @@ async def connect_authorized(client: TelegramClient) -> None:
     try:
         await client.connect()
     except _DEAD_SESSION_ERRORS as error:
-        raise SessionError(
-            type(error).__name__, "delete it and run `make login`"
-        ) from error
+        raise SessionError(type(error).__name__, "delete it and run `make login`") from error
     except sqlite3.OperationalError as error:
         raise SessionError(str(error), "chown to appuser; run one client only") from error
 
@@ -96,8 +93,7 @@ class Telegram:
         await self._client.get_dialogs()
 
         self._named = {
-            chat: await self._name_of(chat)
-            for chat in await self._store.channels.enabled_chats()
+            chat: await self._name_of(chat) for chat in await self._store.channels.enabled_chats()
         }
 
         log.info("telegram_connected", watching=self.channels)
@@ -111,9 +107,7 @@ class Telegram:
 
             return str(chat)
 
-        name: str | None = getattr(entity, "title", None) or getattr(
-            entity, "username", None
-        )
+        name: str | None = getattr(entity, "title", None) or getattr(entity, "username", None)
 
         return name or str(chat)
 
@@ -127,7 +121,7 @@ class Telegram:
         """Titles of the watched chats, empty until ``start`` has resolved them."""
         return tuple(self._named.values())
 
-    async def _on_message(self, event: Any) -> None:
+    async def _on_message(self, event: events.NewMessage.Event) -> None:
         received_at = utcnow()
         chat_id = int(event.chat_id)
 
@@ -139,10 +133,7 @@ class Telegram:
 
         media_path = (
             await event.message.download_media(
-                file=str(
-                    self._settings.telegram_media_dir
-                    / f"{chat_id}_{event.message.id}.jpg"
-                )
+                file=str(self._settings.telegram_media_dir / f"{chat_id}_{event.message.id}.jpg")
             )
             if event.message.photo
             else None
