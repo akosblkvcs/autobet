@@ -140,7 +140,7 @@ class Bookmaker:
         checked = self._checked(shared.tip, list(shared.offers))
 
         if isinstance(checked, Refusal):
-            return result
+            return replace(result, refusal=checked)
 
         if terms.paused:
             return replace(result, refusal=Refusal(RefusalCode.USER_PAUSED, "paused by the user"))

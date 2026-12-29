@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Annotated, Literal, Self
 
 from pydantic import BeforeValidator, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, NoDecode
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from autobet import crypto
 from autobet.logs import LogLevel
@@ -35,6 +35,8 @@ def _loopback(host: str) -> bool:
 
 class Settings(BaseSettings):
     """Everything the app needs to run, sourced from environment variables."""
+
+    model_config = SettingsConfigDict(hide_input_in_errors=True)
 
     @field_validator("encryption_key")
     @classmethod
