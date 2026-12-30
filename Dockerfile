@@ -1,6 +1,6 @@
 # Base
 FROM python:3.14-slim AS base
-FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
 # Build
 FROM base AS build
