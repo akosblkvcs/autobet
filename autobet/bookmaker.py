@@ -221,7 +221,7 @@ class Bookmaker:
         if not reference:
             log.error("bet_not_confirmed", answer=answer, user=account.user_id)
 
-            return replace(result, refusal=Refusal(RefusalCode.BOOK_REJECTED, "no bet id returned"))
+            return replace(result, error="no bet id returned")
 
         log.info("bet_accepted", reference=reference, stake=terms.stake, user=account.user_id)
 
